@@ -17,6 +17,8 @@ import '../styles/global.css';
 const shelf = loadShelf();
 const playlistId = shelf.neteasePlaylistId;
 const playlistUrl = neteasePlaylistEmbedUrl(playlistId);
+const musicApiBase = shelf.musicApiBase;
+const playerMode = musicApiBase ? 'meting' : 'official';
 const musicTitle = shelf.musicTitle || '我喜欢的音乐';
 
 interface Props {
@@ -136,17 +138,20 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
     </main>
 
     {/*
-      悬浮音乐播放器：只嵌入网易云官方公开歌单（type=0）。
-      默认收起，避免第三方 iframe 拖慢首屏；点开才加载播放器。
-      transition:persist 让展开后的 iframe 在站内换页时保持存活，音乐可继续播放。
-      不再有本地 audio 元素、音量/曲目列表或上传音频入口。
+      悬浮音乐播放器：只播放一张网易云歌单，默认收起、点开才加载。
+      · 后台没填 Meting API：直接懒加载网易云官方 iframe（公开非会员曲目）。
+      · 后台填了 Meting API：优先用 APlayer 播放自建 API 返回的曲目
+        （Cookie 只存在服务端环境变量里，可解锁会员曲目）；API 失败时回退官方 iframe。
+      transition:persist 让 APlayer 的 audio 元素在站内换页时不销毁，音乐可继续播放。
     */}
     {playlistId && playlistUrl && (
       <div
         class="player"
         data-player
+        data-music-mode={playerMode}
         data-netease-id={playlistId}
         data-netease-url={playlistUrl}
+        data-meting-api={musicApiBase}
         transition:persist
       >
         <div class="player-panel" id="netease-player-panel" data-player-panel hidden>
@@ -162,14 +167,17 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
               aria-label="收起播放器面板（音乐继续播放）"
               title="收起面板，音乐继续播放">×</button>
           </div>
+          <div class="player-native" data-player-native hidden></div>
           <iframe
             data-player-frame
             title={`网易云音乐歌单：${musicTitle}`}
             width="100%"
             height="430"
             allow="autoplay; encrypted-media"
-            loading="lazy"></iframe>
-          <p class="player-foot mono">官方播放器 · 仅此一张歌单</p>
+            loading="lazy"
+            hidden></iframe>
+          <p class="player-status mono" data-player-status aria-live="polite"></p>
+          <p class="player-foot mono">网易云音乐 · 仅播放这一张歌单</p>
         </div>
         <button
           type="button"
@@ -365,10 +373,10 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
         opacity: 0.85;
       }
 
-      /* ── 悬浮音乐播放器：只嵌网易云官方公开歌单 ──────────────────────────
-         收起时只是右下角一个「我喜欢的音乐」按钮；点开才加载 iframe。
-         面板内部保留网易云官方界面（跨域 iframe 无法改它的样式），
-         外框继续沿用站点的暗底、细边与等宽标签。
+      /* ── 悬浮音乐播放器：APlayer / 网易云官方 iframe 双模式 ──────────────
+         收起时只是右下角一个「我喜欢的音乐」按钮；点开才加载。
+         官方模式保留网易云 iframe 自己的浅色界面；APlayer 模式用下面的
+         暗色覆盖与站点保持一致。外框始终是暗底、细边、等宽标签。
          ------------------------------------------------------------------ */
       .player {
         position: fixed;
@@ -385,8 +393,8 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
 
       .player-panel {
         width: min(23rem, calc(100vw - 1.5rem));
-        background: #fff;
-        color: #222;
+        background: var(--bg-soft);
+        color: var(--ink);
         border: 1px solid var(--line-2);
         box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.45);
         overflow: hidden;
@@ -441,6 +449,28 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
         border: 0;
         background: #fff;
       }
+      .player iframe[hidden],
+      .player-native[hidden] {
+        display: none;
+      }
+      .player-native {
+        background: #141416;
+      }
+      .player-status {
+        margin: 0;
+        padding: 0.45rem 0.8rem;
+        background: #141416;
+        color: var(--accent);
+        border-top: 1px solid var(--line);
+        font-size: 0.62rem;
+        letter-spacing: 0.02em;
+        text-transform: none;
+        line-height: 1.5;
+      }
+      .player-status:empty {
+        display: none;
+      }
+
       .player-foot {
         margin: 0;
         padding: 0.45rem 0.8rem;

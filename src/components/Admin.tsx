@@ -34,6 +34,7 @@ import {
 import {
   EMPTY_SHELF,
   SHELF_PATH,
+  normalizeMusicApiBase,
   normalizeNeteasePlaylistId,
   normalizeShelf,
   resolveMediaUrl,
@@ -578,7 +579,12 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
     if (rawPlaylist && !playlistId) {
       return onToast('err', '没有识别到网易云歌单 ID，请粘贴歌单链接或纯数字 ID。');
     }
-    const next = { ...draft, neteasePlaylistId: playlistId };
+    const rawApiBase = draft.musicApiBase.trim();
+    const musicApiBase = normalizeMusicApiBase(rawApiBase);
+    if (rawApiBase && !musicApiBase) {
+      return onToast('err', 'Meting API 地址格式不对，请填写以 http:// 或 https:// 开头的完整地址。');
+    }
+    const next = { ...draft, neteasePlaylistId: playlistId, musicApiBase };
     setBusy('保存中…');
     let r = await writeFile(SHELF_PATH, bodyOf(next), 'shelf: 更新清单', token, shaRef.current);
 
@@ -636,7 +642,9 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
   };
 
   const setText = (
-    patch: Partial<Pick<Shelf, 'animeTitle' | 'animeNote' | 'musicTitle' | 'musicNote' | 'neteasePlaylistId'>>,
+    patch: Partial<
+      Pick<Shelf, 'animeTitle' | 'animeNote' | 'musicTitle' | 'musicNote' | 'neteasePlaylistId' | 'musicApiBase'>
+    >,
   ) => setDraft((d) => ({ ...d, ...patch }));
   const patchAnime = (i: number, patch: Partial<ShelfItem>) =>
     setDraft((d) => ({ ...d, anime: d.anime.map((a, j) => (j === i ? { ...a, ...patch } : a)) }));
@@ -721,10 +729,10 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
         </div>
 
         <p className="mono shelfpanel-warn">
-          播放器只嵌入网易云官方公开歌单，不再接受本地音频或任意歌曲上传。
-          网易云的「我喜欢的音乐」是登录保护歌单，访客无法匿名播放；请在同一个网易云账号下新建一个公开歌单
-          （例如「我喜欢的音乐 · 博客」），把喜欢的歌全部加进去，再填下面这个歌单的链接或 ID。
-          想要持续同步时，记得改完「我喜欢的音乐」后也把新增歌曲加到这个公开歌单。
+          播放器只播放这一张网易云歌单，不再接受本地音频或任意歌曲上传。
+          网易云官方外链（未填 API）只能播放公开且非会员的曲目；要播放会员歌曲，需要部署仓库里的
+          <code>music-api</code>（Cookie 只放在服务端环境变量里，不进入仓库），再把 API 地址填到下面。
+          “我喜欢的音乐”是登录保护歌单，请用你账号下可公开访问的歌单链接。
         </p>
 
         <label className="music-id-field">
@@ -732,11 +740,26 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
           <input
             className="music-id-input"
             value={draft.neteasePlaylistId}
-            placeholder="https://music.163.com/#/playlist?id=3778678"
+            placeholder="https://music.163.com/#/playlist?id=17890836906"
             onChange={(e) => setText({ neteasePlaylistId: e.target.value })}
             spellCheck={false}
           />
         </label>
+        <label className="music-id-field">
+          <span className="mono">Meting API 地址（会员播放，可选）</span>
+          <input
+            className="music-id-input"
+            value={draft.musicApiBase}
+            placeholder="https://你的-meting-api.vercel.app/api/meting"
+            onChange={(e) => setText({ musicApiBase: e.target.value })}
+            spellCheck={false}
+          />
+        </label>
+        <p className="mono shelfpanel-status">
+          不填 API：使用网易云官方 iframe（会员曲目不可播）。
+          填了 API：优先用 APlayer + 自建 Meting API；接口失败时自动回退官方 iframe。
+          部署步骤见仓库 <code>music-api/README.md</code>。
+        </p>
         {(() => {
           const id = normalizeNeteasePlaylistId(draft.neteasePlaylistId);
           if (id) {

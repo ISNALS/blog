@@ -19,5 +19,6 @@
   ],
   "musicTitle": "我喜欢的音乐",
   "musicNote": "网易云公开歌单 · 只播放这一张",
-  "neteasePlaylistId": "17890836906"
+  "neteasePlaylistId": "17890836906",
+  "musicApiBase": ""
 }

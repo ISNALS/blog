@@ -39,6 +39,12 @@ export interface Shelf {
   musicNote: string;
   /** 网易云公开歌单 ID（也接受粘贴完整歌单链接，渲染时会提取 ID） */
   neteasePlaylistId: string;
+  /**
+   * 自建 Meting API 的完整地址，例如 https://music-api.example.com/api/meting
+   * 留空时播放器走网易云官方 iframe（无会员曲目）；
+   * 填写后走 APlayer + 自建 API，由服务端环境变量里的账号 Cookie 解锁会员曲目。
+   */
+  musicApiBase: string;
 }
 
 export const EMPTY_SHELF: Shelf = {
@@ -48,6 +54,7 @@ export const EMPTY_SHELF: Shelf = {
   musicTitle: '我喜欢的音乐',
   musicNote: '',
   neteasePlaylistId: '',
+  musicApiBase: '',
 };
 
 /** shelf.json 的仓库内路径（面板读写用） */
@@ -83,6 +90,20 @@ export function neteasePlaylistEmbedUrl(value: unknown, height = 430): string {
   const id = normalizeNeteasePlaylistId(value);
   if (!id) return '';
   return `https://music.163.com/outchain/player?type=0&id=${id}&auto=0&height=${height}`;
+}
+
+/** 校验后台填写的 Meting API 地址；接受 http/https，去掉末尾斜杠；非法时返回空串。 */
+export function normalizeMusicApiBase(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const raw = value.trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    return url.toString().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -124,6 +145,7 @@ export function normalizeShelf(raw: unknown): Shelf {
     musicTitle: str(o.musicTitle, EMPTY_SHELF.musicTitle),
     musicNote: str(o.musicNote),
     neteasePlaylistId: normalizeNeteasePlaylistId(o.neteasePlaylistId),
+    musicApiBase: normalizeMusicApiBase(o.musicApiBase),
   };
 }
 

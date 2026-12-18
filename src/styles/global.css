@@ -353,6 +353,87 @@ p {
   }
 }
 
+/* ── APlayer 暗色皮肤（仅悬浮播放器内）────────────────────────────────────
+   APlayer 的 DOM 由 JS 动态注入，必须在全局样式里命中；局部样式会被 Astro
+   加上作用域属性而匹配不到。颜色全部走站点令牌，保持与刊物外壳一致。 */
+.player-native .aplayer {
+  margin: 0;
+  background: #141416;
+  color: var(--ink);
+  font-family: var(--mono);
+  box-shadow: none;
+  border-radius: 0;
+}
+.player-native .aplayer .aplayer-info {
+  background: #141416;
+}
+.player-native .aplayer.aplayer-withlist .aplayer-info {
+  border-bottom-color: var(--line);
+}
+.player-native .aplayer .aplayer-info .aplayer-music .aplayer-title {
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 0.94rem;
+}
+.player-native .aplayer .aplayer-info .aplayer-music .aplayer-author {
+  color: var(--ink-3);
+  font-size: 0.66rem;
+}
+.player-native .aplayer .aplayer-info .aplayer-controller .aplayer-time {
+  color: var(--ink-3);
+}
+.player-native .aplayer .aplayer-info .aplayer-controller .aplayer-bar-wrap .aplayer-bar {
+  background: var(--line-2);
+}
+.player-native .aplayer .aplayer-info .aplayer-controller .aplayer-bar-wrap .aplayer-bar .aplayer-loaded {
+  background: #55555a;
+}
+.player-native .aplayer .aplayer-info .aplayer-controller .aplayer-bar-wrap .aplayer-bar .aplayer-played {
+  background: var(--accent) !important;
+}
+.player-native .aplayer .aplayer-info .aplayer-controller .aplayer-bar-wrap .aplayer-bar .aplayer-played .aplayer-thumb {
+  background: var(--accent) !important;
+}
+.player-native .aplayer .aplayer-list {
+  background: #141416;
+  border-top-color: var(--line);
+}
+.player-native .aplayer .aplayer-list ol li {
+  background: #141416;
+  color: var(--ink-2);
+  border-top-color: var(--line);
+}
+.player-native .aplayer .aplayer-list ol li:hover {
+  background: #1e1e22;
+}
+.player-native .aplayer .aplayer-list ol li.aplayer-list-light {
+  background: #26262b;
+  color: var(--ink);
+}
+.player-native .aplayer .aplayer-list ol li .aplayer-list-index,
+.player-native .aplayer .aplayer-list ol li .aplayer-list-author {
+  color: var(--ink-3);
+}
+.player-native .aplayer .aplayer-list ol li .aplayer-list-cur {
+  background: var(--accent) !important;
+}
+.player-native .aplayer .aplayer-lrc:before {
+  background: linear-gradient(180deg, #141416 0, rgba(20, 20, 22, 0));
+}
+.player-native .aplayer .aplayer-lrc:after {
+  background: linear-gradient(180deg, rgba(20, 20, 22, 0) 0, rgba(20, 20, 22, 0.8));
+}
+.player-native .aplayer .aplayer-lrc p {
+  color: var(--ink-2);
+}
+.player-native .aplayer .aplayer-lrc p.aplayer-lrc-current {
+  color: var(--ink);
+}
+.player-native .aplayer .aplayer-notice {
+  background: #26262b;
+  color: var(--ink-2);
+}
+
 /* 阅读进度条：文章页顶部一条细线 */
 .progress {
   position: fixed;
