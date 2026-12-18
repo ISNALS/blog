@@ -272,15 +272,18 @@ export default function Admin() {
     }
   };
 
-  const save = async () => {
+  const save = async (override?: Partial<Frontmatter>) => {
     if (!token) return;
-    if (!editing.fm.title.trim()) return say('err', '标题不能为空');
+    const fm = override ? { ...editing.fm, ...override } : editing.fm;
+    if (!fm.title.trim()) return say('err', '标题不能为空');
     const isNew = !editing.path;
-    const path = editing.path ?? `${GITHUB.postsDir}/${slugify(editing.fm.title, editing.fm.pubDate)}.md`;
-    const body = serialize(editing.fm, editing.body);
-    const msg = isNew ? `post: ${editing.fm.title}` : `post: update ${editing.fm.title}`;
+    const path = editing.path ?? `${GITHUB.postsDir}/${slugify(fm.title, fm.pubDate)}.md`;
+    const body = serialize(fm, editing.body);
+    const msg = isNew ? `post: ${fm.title}` : `post: update ${fm.title}`;
+    const savingDraft = fm.draft;
 
-    setBusy(isNew ? '发布中…' : '保存中…');
+    if (override) setEditing((s) => ({ ...s, fm: { ...s.fm, ...override } }));
+    setBusy(savingDraft ? '保存草稿中…' : isNew ? '发布中…' : '保存中…');
     let r = await writeFile(path, body, msg, token, editing.sha);
 
     /**
@@ -315,7 +318,11 @@ export default function Admin() {
     }
     say(
       'ok',
-      (isNew ? '已提交，站点重建中（约 1 分钟）' : '已保存') +
+      (savingDraft
+        ? '草稿已保存，不会出现在线上；点「立即发布」或取消勾选草稿后再保存'
+        : isNew
+          ? '已提交，站点重建中（约 1 分钟）'
+          : '已保存并发布，站点重建中（约 1 分钟）') +
         (recovered ? '（文件指纹已自动更新后重试成功）' : ''),
     );
     clearEditorDraft();
@@ -632,7 +639,7 @@ export default function Admin() {
                 checked={editing.fm.draft}
                 onChange={(e) => setEditing((s) => ({ ...s, fm: { ...s.fm, draft: e.target.checked } }))}
               />
-              <span>草稿（不在线上显示）</span>
+              <span>草稿（开启时不会出现在线上）</span>
             </label>
             <label className="check">
               <input
@@ -642,6 +649,11 @@ export default function Admin() {
               />
               <span>首页置顶大卡</span>
             </label>
+            {editing.fm.draft && (
+              <p className="draft-warning mono">
+                当前是草稿：保存后不会显示在首页；点「立即发布」或取消勾选草稿再保存。
+              </p>
+            )}
           </div>
 
           <div className="body-head">
@@ -683,8 +695,24 @@ export default function Admin() {
               <button className="ghost" type="button" onClick={() => setPreview((v) => !v)}>
                 {preview ? '只看编辑' : '显示预览'}
               </button>
-              <button className="primary" type="button" onClick={save} disabled={!!busy}>
-                {editing.path ? '保存' : '发布'}
+              {editing.fm.draft && (
+                <button
+                  className="primary"
+                  type="button"
+                  onClick={() => void save({ draft: false })}
+                  disabled={!!busy}
+                  title="取消草稿并立即发布"
+                >
+                  立即发布
+                </button>
+              )}
+              <button
+                className={editing.fm.draft ? 'ghost' : 'primary'}
+                type="button"
+                onClick={() => void save()}
+                disabled={!!busy}
+              >
+                {editing.fm.draft ? '保存草稿' : editing.path ? '保存并发布' : '发布'}
               </button>
             </div>
           </div>
@@ -1412,6 +1440,9 @@ function AdminStyles() {
       .body-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem 1rem; flex-wrap: wrap; }
       .body-tools { display: flex; flex-wrap: wrap; gap: .4rem; }
       .draft-status { color: var(--ink-3); font-size: .62rem; text-transform: none; letter-spacing: .02em; }
+      .draft-warning { grid-column: 1 / -1; margin: 0; padding: .45rem .6rem; color: var(--ink-2);
+                       border-left: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+                       font-size: .66rem; text-transform: none; letter-spacing: .02em; }
       .md-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem;
                     padding: .45rem .55rem; border: 1px solid var(--line-2); border-bottom: 0;
                     background: var(--bg-soft); }

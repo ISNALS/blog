@@ -306,6 +306,9 @@ try {
   ok('新文章编辑器打开', await ev(ws, `!!document.querySelector('#editor-card')`));
   ok('Markdown 工具栏已渲染', (await ev(ws, `document.querySelectorAll('.md-toolbar button').length`)) >= 8);
   ok('导入 .md 入口存在', await ev(ws, `!!document.querySelector('input[type=file][accept*=".md"]')`));
+  const draftTools = await ev(ws, `[...document.querySelectorAll('.body-tools button')].map(b => b.textContent.trim())`);
+  ok('草稿状态显示「保存草稿」与「立即发布」', draftTools.includes('保存草稿') && draftTools.includes('立即发布'), JSON.stringify(draftTools));
+  ok('草稿警告提示已显示', await ev(ws, `!!document.querySelector('.draft-warning')`));
   const beforeBody = await ev(ws, `document.querySelector('#editor-card textarea').value`);
   await ev(ws, `[...document.querySelectorAll('.md-toolbar button')].find(b => b.textContent.trim() === 'B').click()`);
   await sleep(200);
