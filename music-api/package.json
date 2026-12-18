@@ -5,6 +5,7 @@
   "description": "Meting-compatible Netease API for the APlayer front-end. NETEASE_COOKIE stays server-side.",
   "main": "server.cjs",
   "scripts": {
+    "build": "node -e \"console.log('music-api: no build step')\"",
     "start": "node server.cjs"
   },
   "engines": {
