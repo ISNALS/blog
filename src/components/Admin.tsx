@@ -16,6 +16,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { animate } from 'motion/mini';
 import { EASE_OUT } from '@/scripts/motion';
 import { GITHUB, COUNTER } from '@/consts';
@@ -734,18 +735,20 @@ export default function Admin() {
         </section>
       )}
 
-      {coverTarget && (
-        <CoverSearchDialog
-          initialQuery={coverTarget.initialQuery}
-          token={token}
-          onClose={closeCoverSearch}
-          onPicked={(url) => {
-            coverTarget.onPicked(url);
-            closeCoverSearch();
-          }}
-          onToast={say}
-        />
-      )}
+      {coverTarget &&
+        createPortal(
+          <CoverSearchDialog
+            initialQuery={coverTarget.initialQuery}
+            token={token}
+            onClose={closeCoverSearch}
+            onPicked={(url) => {
+              coverTarget.onPicked(url);
+              closeCoverSearch();
+            }}
+            onToast={say}
+          />,
+          document.body,
+        )}
 
       {toast && <div className={`toast ${toast.kind}`}>{toast.text}</div>}
       <AdminStyles />
