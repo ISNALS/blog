@@ -181,6 +181,53 @@ try {
   const navCursor = await ev(ws, `getComputedStyle(document.querySelector('.nav a')).cursor`);
   ok('导航栏链接不是文本光标', !navCursor.startsWith('text'), navCursor);
 
+  console.log('\n[4] 白天 / 夜间主题');
+  ok('主题切换按钮存在', await ev(ws, `!!document.querySelector('[data-theme-toggle]')`));
+  const themeBefore = await ev(ws, `document.documentElement.dataset.theme`);
+  ok('主题已初始化', themeBefore === 'light' || themeBefore === 'dark', String(themeBefore));
+  await ev(ws, `document.querySelector('[data-theme-toggle]').click()`);
+  await sleep(200);
+  const themeAfter = await ev(ws, `document.documentElement.dataset.theme`);
+  ok(
+    '点击后切换白天/夜间',
+    themeAfter !== themeBefore && (themeAfter === 'light' || themeAfter === 'dark'),
+    `${themeBefore} -> ${themeAfter}`,
+  );
+  ok('主题选择写入 localStorage', (await ev(ws, `localStorage.getItem('blog:theme')`)) === themeAfter);
+  const themeColors = await ev(
+    ws,
+    `(() => {
+      const wrap = document.createElement('div');
+      wrap.id = '__theme_test';
+      wrap.className = 'prose';
+      wrap.innerHTML = '<p><span class="spoiler"><span class="spoiler-body">秘密</span><span class="spoiler-curtain"></span><span class="spoiler-note">批注</span></span><del>旧消息</del></p>';
+      document.body.appendChild(wrap);
+      const body = getComputedStyle(document.body);
+      const curtain = getComputedStyle(wrap.querySelector('.spoiler-curtain'));
+      const note = getComputedStyle(wrap.querySelector('.spoiler-note'));
+      const del = getComputedStyle(wrap.querySelector('del'));
+      return {
+        bodyColor: body.color,
+        bodyBg: body.backgroundColor,
+        curtainBg: curtain.backgroundColor,
+        noteBg: note.backgroundColor,
+        noteColor: note.color,
+        delLine: del.textDecorationColor,
+      };
+    })()`,
+  );
+  const ink = themeAfter === 'light' ? 'rgb(13, 13, 13)' : 'rgb(242, 240, 236)';
+  const bg = themeAfter === 'light' ? 'rgb(251, 250, 247)' : 'rgb(11, 11, 12)';
+  ok('字体颜色跟随主题（白天黑 / 夜间白）', themeColors.bodyColor === ink, `${themeAfter}: ${themeColors.bodyColor}`);
+  ok('页面底色跟随主题', themeColors.bodyBg === bg, `${themeAfter}: ${themeColors.bodyBg}`);
+  ok('遮挡颜色跟随主题（白天黑 / 夜间白）', themeColors.curtainBg === ink, `${themeAfter}: ${themeColors.curtainBg}`);
+  ok('删除线颜色跟随主题（白天黑 / 夜间白）', themeColors.delLine === ink, `${themeAfter}: ${themeColors.delLine}`);
+  ok('批注气泡反色可读', themeColors.noteBg === ink && themeColors.noteColor === bg, JSON.stringify(themeColors));
+  await ev(ws, `document.getElementById('__theme_test')?.remove(); true`);
+  await ev(ws, `document.querySelector('[data-theme-toggle]').click()`);
+  await sleep(200);
+  ok('再次点击恢复原主题', (await ev(ws, `document.documentElement.dataset.theme`)) === themeBefore, String(themeBefore));
+
   ws.close();
 } finally {
   chrome.kill();

@@ -160,8 +160,12 @@ export function initSpoilers(root: ParentNode | null = typeof document !== 'unde
 }
 
 if (typeof document !== 'undefined') {
-  // ClientRouter 换页前清掉计时器，避免旧节点上的定时器在离场后继续跑。
-  document.addEventListener('astro:before-swap', () => {
-    document.querySelectorAll<HTMLElement>('.spoiler').forEach((el) => hide(el));
-  });
+  const win = window as Window & { __blogSpoilersBound?: boolean };
+  if (!win.__blogSpoilersBound) {
+    win.__blogSpoilersBound = true;
+    // ClientRouter 换页前清掉计时器，避免旧节点上的定时器在离场后继续跑。
+    document.addEventListener('astro:before-swap', () => {
+      document.querySelectorAll<HTMLElement>('.spoiler').forEach((el) => hide(el));
+    });
+  }
 }

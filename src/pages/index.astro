@@ -488,6 +488,36 @@ const hasShelf = shelf.anime.length > 0 || Boolean(playlistId);
       radial-gradient(130% 150% at 85% 10%, rgba(255, 180, 110, 0.15), transparent 55%),
       linear-gradient(180deg, #141518 0%, #0e1013 100%);
   }
+  :global(html[data-theme='light']) .weather-stage {
+    background:
+      radial-gradient(130% 150% at 82% 12%, rgba(198, 90, 52, 0.1), transparent 52%),
+      linear-gradient(180deg, #fffefa 0%, #f2efe9 100%);
+  }
+  :global(html[data-theme='light']) .weather-stage[data-weather-kind='rain'],
+  :global(html[data-theme='light']) .weather-stage[data-weather-kind='storm'] {
+    background:
+      radial-gradient(130% 150% at 80% 10%, rgba(95, 135, 180, 0.16), transparent 55%),
+      linear-gradient(180deg, #f8fafc 0%, #edf2f7 100%);
+  }
+  :global(html[data-theme='light']) .weather-stage[data-weather-kind='snow'] {
+    background:
+      radial-gradient(130% 150% at 80% 10%, rgba(150, 180, 215, 0.18), transparent 55%),
+      linear-gradient(180deg, #fbfcff 0%, #eff3f8 100%);
+  }
+  :global(html[data-theme='light']) .weather-stage[data-weather-kind='clear'] {
+    background:
+      radial-gradient(130% 150% at 85% 10%, rgba(255, 180, 110, 0.18), transparent 55%),
+      linear-gradient(180deg, #fffdf8 0%, #f7f2ea 100%);
+  }
+  :global(html[data-theme='light']) .weather-glyph {
+    color: rgba(13, 13, 13, 0.08);
+  }
+  :global(html[data-theme='light']) .weather-temp {
+    text-shadow: none;
+  }
+  :global(html[data-theme='light']) .weather-stats {
+    border-top-color: rgba(13, 13, 13, 0.12);
+  }
   .weather-canvas {
     position: absolute;
     inset: 0;

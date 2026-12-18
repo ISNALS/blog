@@ -266,8 +266,13 @@ class WeatherCanvas {
     }
   }
 
+  private isLightTheme() {
+    return typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light';
+  }
+
   private drawRain(dt: number, storm: boolean) {
     const { ctx, w, h } = this;
+    const light = this.isLightTheme();
     if (this.wind >= WIND_EFFECT_MIN) this.drawWindLines(0.55);
 
     for (const p of this.particles) {
@@ -281,7 +286,7 @@ class WeatherCanvas {
       if (p.x < -36) p.x = w + 36;
 
       const nx = p.vx / p.vy;
-      ctx.strokeStyle = `rgba(176, 202, 232, ${p.alpha})`;
+      ctx.strokeStyle = light ? `rgba(45, 60, 80, ${p.alpha})` : `rgba(176, 202, 232, ${p.alpha})`;
       ctx.lineWidth = p.size;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
@@ -303,10 +308,14 @@ class WeatherCanvas {
       }
     }
     if (this.lightning > 0) {
-      ctx.fillStyle = `rgba(225, 235, 255, ${this.lightning * 0.1})`;
+      ctx.fillStyle = light
+        ? `rgba(70, 90, 120, ${this.lightning * 0.08})`
+        : `rgba(225, 235, 255, ${this.lightning * 0.1})`;
       ctx.fillRect(0, 0, w, h);
       if (this.bolt.length > 1) {
-        ctx.strokeStyle = `rgba(240, 246, 255, ${Math.min(0.55, this.lightning * 0.7)})`;
+        ctx.strokeStyle = light
+          ? `rgba(45, 65, 95, ${Math.min(0.55, this.lightning * 0.7)})`
+          : `rgba(240, 246, 255, ${Math.min(0.55, this.lightning * 0.7)})`;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         this.bolt.forEach(([x1, y1], i) => (i === 0 ? ctx.moveTo(x1, y1) : ctx.lineTo(x1, y1)));
@@ -317,6 +326,7 @@ class WeatherCanvas {
 
   private drawSnow(dt: number) {
     const { ctx, w, h } = this;
+    const light = this.isLightTheme();
     if (this.wind >= WIND_EFFECT_MIN) this.drawWindLines(0.4);
     for (const p of this.particles) {
       p.phase += p.twinkle * dt;
@@ -329,7 +339,7 @@ class WeatherCanvas {
       if (p.x > w + 20) p.x = -20;
       if (p.x < -20) p.x = w + 20;
       const alpha = p.alpha * (0.76 + 0.24 * Math.sin(p.phase));
-      ctx.fillStyle = `rgba(238, 244, 255, ${alpha})`;
+      ctx.fillStyle = light ? `rgba(45, 55, 70, ${alpha})` : `rgba(238, 244, 255, ${alpha})`;
       ctx.fillRect(p.x, p.y, p.size, p.size);
     }
   }
@@ -337,13 +347,16 @@ class WeatherCanvas {
   private drawWind(_dt: number) {
     const { ctx, w, h } = this;
     const t = this.time;
+    const light = this.isLightTheme();
     this.drawWindLines(1);
     // 几片低饱和度的“落叶/尘粒”跟着风走，给风线一个方向参照。
     for (let i = 0; i < 12; i += 1) {
       const speed = 150 + this.wind * 3 + (i % 3) * 36;
       const x = ((t * speed + i * 173) % (w + 40)) - 20;
       const y = h * (0.14 + ((i * 47) % 70) / 100) + Math.sin(t * 1.8 + i) * 8;
-      ctx.fillStyle = `rgba(217, 111, 74, ${0.1 + (i % 4) * 0.035})`;
+      ctx.fillStyle = light
+        ? `rgba(165, 78, 42, ${0.18 + (i % 4) * 0.04})`
+        : `rgba(217, 111, 74, ${0.1 + (i % 4) * 0.035})`;
       ctx.fillRect(x, y, 3, 2);
     }
   }
@@ -351,6 +364,7 @@ class WeatherCanvas {
   private drawWindLines(strength: number) {
     const { ctx, w, h } = this;
     const t = this.time;
+    const light = this.isLightTheme();
     const count = 20;
     for (let i = 0; i < count; i += 1) {
       const speed = 170 + this.wind * 4 + (i % 4) * 55;
@@ -358,7 +372,9 @@ class WeatherCanvas {
       const y = h * (0.08 + ((i * 53) % 80) / 100);
       const len = 28 + (i % 5) * 18;
       const alpha = (0.06 + (i % 3) * 0.035) * strength;
-      ctx.strokeStyle = `rgba(205, 220, 235, ${alpha})`;
+      ctx.strokeStyle = light
+        ? `rgba(45, 55, 70, ${Math.min(0.35, alpha * 1.5)})`
+        : `rgba(205, 220, 235, ${alpha})`;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, y);
@@ -370,15 +386,16 @@ class WeatherCanvas {
   private drawCloudy(_dt: number) {
     const { ctx, w, h } = this;
     const t = this.time;
+    const light = this.isLightTheme();
     for (let i = 0; i < 7; i += 1) {
       const speed = 12 + (i % 3) * 7;
       const x = (((i + 0.5) / 7) * w + t * speed * (i % 2 ? 1 : -1) + w * 2) % (w + 220) - 110;
       const y = h * (0.2 + 0.5 * (((i * 37) % 100) / 100));
       const r = 64 + (i % 3) * 34;
       const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, 'rgba(170, 182, 198, 0.11)');
-      g.addColorStop(0.55, 'rgba(170, 182, 198, 0.055)');
-      g.addColorStop(1, 'rgba(170, 182, 198, 0)');
+      g.addColorStop(0, light ? 'rgba(60, 72, 90, 0.14)' : 'rgba(170, 182, 198, 0.11)');
+      g.addColorStop(0.55, light ? 'rgba(60, 72, 90, 0.07)' : 'rgba(170, 182, 198, 0.055)');
+      g.addColorStop(1, light ? 'rgba(60, 72, 90, 0)' : 'rgba(170, 182, 198, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
@@ -387,14 +404,18 @@ class WeatherCanvas {
   private drawFog(_dt: number) {
     const { ctx, w, h } = this;
     const t = this.time;
+    const light = this.isLightTheme();
     for (let i = 0; i < 6; i += 1) {
       const y = h * (0.15 + i * 0.12);
       const bandW = 220 + (i % 3) * 70;
       const x = ((t * (8 + i * 2) + i * 97 + w * 2) % (w + bandW)) - bandW;
       const g = ctx.createLinearGradient(x, 0, x + bandW, 0);
-      g.addColorStop(0, 'rgba(210, 220, 230, 0)');
-      g.addColorStop(0.5, `rgba(210, 220, 230, ${0.05 + (i % 2) * 0.025})`);
-      g.addColorStop(1, 'rgba(210, 220, 230, 0)');
+      g.addColorStop(0, light ? 'rgba(60, 72, 90, 0)' : 'rgba(210, 220, 230, 0)');
+      g.addColorStop(
+        0.5,
+        light ? `rgba(60, 72, 90, ${0.06 + (i % 2) * 0.03})` : `rgba(210, 220, 230, ${0.05 + (i % 2) * 0.025})`,
+      );
+      g.addColorStop(1, light ? 'rgba(60, 72, 90, 0)' : 'rgba(210, 220, 230, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(x, y, bandW, 26);
     }
@@ -402,14 +423,15 @@ class WeatherCanvas {
 
   private drawClear(dt: number) {
     const { ctx, w, h } = this;
+    const light = this.isLightTheme();
     if (this.isDay) {
       const sx = w * 0.84;
       const sy = h * 0.16;
       const r = Math.min(w, h) * 0.8;
       const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-      g.addColorStop(0, 'rgba(255, 188, 120, 0.18)');
-      g.addColorStop(0.35, 'rgba(255, 188, 120, 0.06)');
-      g.addColorStop(1, 'rgba(255, 188, 120, 0)');
+      g.addColorStop(0, light ? 'rgba(230, 140, 70, 0.2)' : 'rgba(255, 188, 120, 0.18)');
+      g.addColorStop(0.35, light ? 'rgba(230, 140, 70, 0.07)' : 'rgba(255, 188, 120, 0.06)');
+      g.addColorStop(1, light ? 'rgba(230, 140, 70, 0)' : 'rgba(255, 188, 120, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
     }
@@ -422,9 +444,13 @@ class WeatherCanvas {
       if (p.y > h + 8) p.y = -8;
       if (p.y < -8) p.y = h + 8;
       const twinkle = 0.72 + 0.28 * Math.sin(p.phase);
-      ctx.fillStyle = this.isDay
-        ? `rgba(255, 215, 170, ${p.alpha * twinkle})`
-        : `rgba(215, 225, 255, ${p.alpha * twinkle})`;
+      ctx.fillStyle = light
+        ? this.isDay
+          ? `rgba(150, 85, 35, ${p.alpha * twinkle})`
+          : `rgba(55, 70, 105, ${p.alpha * twinkle})`
+        : this.isDay
+          ? `rgba(255, 215, 170, ${p.alpha * twinkle})`
+          : `rgba(215, 225, 255, ${p.alpha * twinkle})`;
       if (this.isDay) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size * 0.5, 0, Math.PI * 2);

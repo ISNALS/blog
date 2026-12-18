@@ -80,6 +80,23 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
         document.documentElement.classList.add('js-anim');
       }
     </script>
+    <script is:inline>
+      // 主题必须在首次绘制前确定，否则会先闪一下默认色。
+      try {
+        const saved = localStorage.getItem('blog:theme');
+        const theme =
+          saved === 'light' || saved === 'dark'
+            ? saved
+            : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      } catch {
+        document.documentElement.dataset.theme = 'light';
+        document.documentElement.style.colorScheme = 'light';
+      }
+    </script>
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
     {/* 不给索引的页面（后台）明确声明；同时关掉 follow，避免顺着链接爬到别处 */}
@@ -108,18 +125,30 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
         </a>
         {/* data-main-nav 是给 src/scripts/nav.ts 定位用的——文章页的目录也是 nav[aria-label]，
             靠 aria-label 选元素会误伤它 */}
-        <nav class="nav" aria-label="主导航" data-main-nav>
-          {
-            nav.map((n) => (
-              <a href={n.href} aria-current={isCurrent(n.href) ? 'page' : undefined}>
-                {n.label}
-              </a>
-            ))
-          }
-          {/* 写作面板的入口刻意不放在导航里：它是只给站主用的页面，
-              访客没有 token 也写不了（GitHub 会 401），但没必要把它摆在最显眼处。
-              需要时直接访问 /admin 即可（地址见 README）。 */}
-        </nav>
+        <div class="head-actions">
+          <nav class="nav" aria-label="主导航" data-main-nav>
+            {
+              nav.map((n) => (
+                <a href={n.href} aria-current={isCurrent(n.href) ? 'page' : undefined}>
+                  {n.label}
+                </a>
+              ))
+            }
+            {/* 写作面板的入口刻意不放在导航里：它是只给站主用的页面，
+                访客没有 token 也写不了（GitHub 会 401），但没必要把它摆在最显眼处。
+                需要时直接访问 /admin 即可（地址见 README）。 */}
+          </nav>
+          <button
+            type="button"
+            class="theme-toggle"
+            data-theme-toggle
+            aria-label="切换白天/夜间模式"
+            title="切换白天/夜间模式"
+          >
+            <span class="theme-toggle-icon" aria-hidden="true"></span>
+            <span class="theme-toggle-label mono" aria-hidden="true"></span>
+          </button>
+        </div>
         {/*
           服务器渲染的 aria-current 只在**首屏**正确。头部带 transition:persist，
           换页时 DOM 被复用、不会重新渲染，所以必须靠脚本在 astro:page-load 时重算，
@@ -209,13 +238,15 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
       import { hydrateViews } from '../scripts/views';
       import { initPlayer } from '../scripts/player';
       import { initSpoilers } from '../scripts/spoilers';
+      import { initTheme } from '../scripts/theme';
 
-      // ClientRouter 换页后要重新初始化（四个函数都幂等，重复调用安全）
+      // ClientRouter 换页后要重新初始化（这些函数都幂等，重复调用安全）
       const boot = () => {
         initMotion(document);
         hydrateViews(document);
         initPlayer(document);
         initSpoilers(document);
+        initTheme();
       };
       boot();
       document.addEventListener('astro:page-load', boot);
@@ -269,24 +300,82 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
       .brand:hover .brand-mark {
         transform: scale(1.55);
       }
+      .head-actions {
+        display: flex;
+        align-items: center;
+        gap: clamp(0.75rem, 1.8vw, 1.5rem);
+      }
       .nav {
         display: flex;
         align-items: center;
         gap: clamp(0.9rem, 2.4vw, 2rem);
       }
+      .theme-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.38rem;
+        flex: none;
+        padding: 0.28rem 0.55rem;
+        border: 1px solid var(--line-2);
+        background: transparent;
+        color: var(--ink-2);
+        font: inherit;
+        cursor: pointer;
+        transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+      }
+      .theme-toggle:hover {
+        color: var(--ink);
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--ink) 6%, transparent);
+      }
+      .theme-toggle:focus-visible {
+        outline: 1px solid var(--accent);
+        outline-offset: 3px;
+      }
+      .theme-toggle-icon {
+        width: 0.62rem;
+        height: 0.62rem;
+        border-radius: 50%;
+        background: var(--ink);
+        flex: none;
+      }
+      html[data-theme='light'] .theme-toggle-icon {
+        box-shadow: inset -0.21rem -0.06rem 0 0.02rem var(--bg);
+      }
+      .theme-toggle-label {
+        font-family: var(--mono);
+        font-size: 0.62rem;
+        letter-spacing: 0.02em;
+        text-transform: none;
+      }
+      .theme-toggle-label::before {
+        content: '切换到夜间';
+      }
+      html[data-theme='dark'] .theme-toggle-label::before {
+        content: '切换到白天';
+      }
       /* 窄屏收紧：390px 视口下四个入口 + 品牌名必须同行放下，
          否则会出现"看起来被裁掉"的错觉（实测截图里就是这个观感） */
       @media (max-width: 26rem) {
+        .head-actions {
+          gap: 0.45rem;
+        }
         .nav {
-          gap: 0.75rem;
+          gap: 0.72rem;
         }
         .nav a {
-          font-size: 0.76rem;
-          letter-spacing: 0.02em;
+          font-size: 0.74rem;
+          letter-spacing: 0.01em;
         }
         .brand {
           font-size: 1.05rem;
           gap: 0.45rem;
+        }
+        .theme-toggle {
+          padding: 0.38rem;
+        }
+        .theme-toggle-label {
+          display: none;
         }
       }
       .nav a {
@@ -456,12 +545,12 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
         display: none;
       }
       .player-native {
-        background: #141416;
+        background: var(--bg-soft);
       }
       .player-status {
         margin: 0;
         padding: 0.45rem 0.8rem;
-        background: #141416;
+        background: var(--bg-soft);
         color: var(--accent);
         border-top: 1px solid var(--line);
         font-size: 0.62rem;
