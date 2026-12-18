@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * 豆瓣封面图片代理：上游图片域需要豆瓣 Referer，浏览器直接 fetch 也可能被防盗链拦；
- * 这里只允许 doubanio.com 图片域名，避免成为任意 URL 代理（SSRF）。
+ * 封面图片代理：支持豆瓣（doubanio.com）与 Bangumi（bgm.tv）图片域。
+ * 上游图床需要各自的 Referer，浏览器直接 fetch 也可能被防盗链拦；
+ * 这里只允许这两类图片域名，避免成为任意 URL 代理（SSRF）。
  */
 const { corsHeaders, jsonResponse } = require('../lib/http.js');
 
@@ -32,15 +33,17 @@ exports.handler = async (event) => {
   } catch {
     return jsonResponse(400, { error: 'INVALID_URL' }, origin);
   }
-  if (target.protocol !== 'https:' || !/(^|\.)doubanio\.com$/i.test(target.hostname)) {
-    return jsonResponse(400, { error: 'URL_NOT_ALLOWED', message: '只允许 doubanio.com 的封面图片' }, origin);
+  const isBangumi = /(^|\.)bgm\.tv$/i.test(target.hostname);
+  const isDouban = /(^|\.)doubanio\.com$/i.test(target.hostname);
+  if (target.protocol !== 'https:' || (!isBangumi && !isDouban)) {
+    return jsonResponse(400, { error: 'URL_NOT_ALLOWED', message: '只允许 doubanio.com 或 bgm.tv 的封面图片' }, origin);
   }
 
   try {
     const res = await fetch(target.href, {
       headers: {
         accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
-        referer: 'https://movie.douban.com/',
+        referer: isBangumi ? 'https://bgm.tv/' : 'https://movie.douban.com/',
         'user-agent': UA,
       },
       signal: AbortSignal.timeout(10_000),

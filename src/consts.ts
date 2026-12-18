@@ -35,10 +35,11 @@ export const GITHUB = {
   imagesDir: 'public/images',
 } as const;
 
-/** 封面搜索：豆瓣搜索/图片代理（Netlify 函数，国内直连、无需 Bangumi）。
- *  部署在音乐 API 同一个 Netlify 站点上；迁移 API 时同步改这两处。 */
+/** 封面搜索：Bangumi 优先、失败自动转豆瓣；两个搜索与图片代理都在同一个 Netlify 站点。
+ *  Bangumi → 豆瓣 → 图片代理，迁移 Netlify 站点时同步改这三处。 */
 export const COVERS = {
-  search: 'https://blog-tvlj.netlify.app/api/covers',
+  bangumi: 'https://blog-tvlj.netlify.app/api/bangumi-covers',
+  douban: 'https://blog-tvlj.netlify.app/api/covers',
   image: 'https://blog-tvlj.netlify.app/api/cover-image',
 } as const;
 

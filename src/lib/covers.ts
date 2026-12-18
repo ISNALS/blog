@@ -1,5 +1,7 @@
-/** 豆瓣封面搜索客户端：后台只认识 Netlify 的 covers / cover-image 两个代理端点。 */
+/** 封面搜索：Bangumi 优先，失败/零结果自动回退豆瓣；图片统一走 Netlify 代理。 */
 import { COVERS } from '../consts';
+
+export type CoverSource = 'bangumi' | 'douban';
 
 export interface CoverResult {
   id: string;
@@ -10,7 +12,14 @@ export interface CoverResult {
   url: string;
 }
 
-const DOUBAN_IMAGE = /^https:\/\/img\d+\.doubanio\.com\//i;
+export interface CoverSearchResult {
+  source: CoverSource;
+  /** true 表示 Bangumi 失败/无结果，已自动切换到豆瓣 */
+  fallback: boolean;
+  items: CoverResult[];
+}
+
+const COVER_IMAGE = /^https:\/\/(?:img\d+\.doubanio\.com|[a-z0-9-]+\.bgm\.tv)\//i;
 
 export function normalizeCoverResults(raw: unknown): CoverResult[] {
   if (!Array.isArray(raw)) return [];
@@ -21,7 +30,7 @@ export function normalizeCoverResults(raw: unknown): CoverResult[] {
     const row = item as Record<string, unknown>;
     const image = typeof row.image === 'string' ? row.image.trim() : '';
     const title = typeof row.title === 'string' ? row.title.trim() : '';
-    if (!title || !DOUBAN_IMAGE.test(image)) continue;
+    if (!title || !COVER_IMAGE.test(image)) continue;
     const id = String(row.id ?? '').trim();
     const key = id || image;
     if (seen.has(key)) continue;
@@ -39,15 +48,32 @@ export function normalizeCoverResults(raw: unknown): CoverResult[] {
   return out;
 }
 
-export async function searchCovers(query: string): Promise<CoverResult[]> {
-  const q = query.trim();
-  if (!q) return [];
-  const res = await fetch(`${COVERS.search}?q=${encodeURIComponent(q)}`, {
+async function fetchCoverList(endpoint: string, query: string, timeoutMs: number): Promise<CoverResult[]> {
+  const res = await fetch(`${endpoint}?q=${encodeURIComponent(query)}`, {
     headers: { accept: 'application/json' },
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`封面搜索失败：HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return normalizeCoverResults(await res.json());
+}
+
+/**
+ * 先搜 Bangumi；遇到网络错误、非 2xx、超时或 0 条结果时，自动切到豆瓣。
+ * 豆瓣也失败时把错误抛给弹窗显示。
+ */
+export async function searchCovers(query: string): Promise<CoverSearchResult> {
+  const q = query.trim();
+  if (!q) return { source: 'bangumi', fallback: false, items: [] };
+
+  try {
+    const items = await fetchCoverList(COVERS.bangumi, q, 9_000);
+    if (items.length > 0) return { source: 'bangumi', fallback: false, items };
+  } catch {
+    /* Bangumi 超时/接口异常：继续尝试豆瓣 */
+  }
+
+  const items = await fetchCoverList(COVERS.douban, q, 10_000);
+  return { source: 'douban', fallback: true, items };
 }
 
 /** 拿的是经过 Referer 处理的图片字节，调用方随后可用 uploadCover 压缩并入库。 */
@@ -58,7 +84,7 @@ export async function fetchCoverImageFile(result: CoverResult): Promise<File> {
   if (!res.ok) throw new Error(`封面读取失败：HTTP ${res.status}`);
   const blob = await res.blob();
   if (!blob.type.startsWith('image/')) throw new Error('代理返回的不是图片');
-  return new File([blob], `douban-${result.id || 'cover'}.jpg`, { type: blob.type || 'image/jpeg' });
+  return new File([blob], `cover-${result.id || 'source'}.jpg`, { type: blob.type || 'image/jpeg' });
 }
 
 export const coverThumbUrl = (result: CoverResult): string =>

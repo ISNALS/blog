@@ -13,6 +13,11 @@ to = "/.netlify/functions/meting"
 status = 200
 
 [[redirects]]
+from = "/api/bangumi-covers"
+to = "/.netlify/functions/bangumi-covers"
+status = 200
+
+[[redirects]]
 from = "/api/covers"
 to = "/.netlify/functions/covers"
 status = 200

@@ -180,7 +180,7 @@ https://<用户名>.github.io/<仓库名>/admin
      **如果发布后首页看不到文章，先回来看这一项。**
    - **首页置顶大卡**：勾上会占据首页整宽大图。**同时只勾一篇**，多了首页会失去节奏
    - **封面**：可以填站内路径；或点 **上传封面**（自动压缩到 `public/images/covers/`）；
-     或点 **搜封面**，在豆瓣结果里挑一张自动转存（国内直连，不依赖 Bangumi）。
+     或点 **搜封面**，Bangumi 优先搜索、失败自动转豆瓣，挑一张自动压缩转存。
 3. 写正文（Markdown）：
    - 工具栏：H2 / B / I / 引用 / 代码 / 代码块 / 链接 / 列表 / 分隔线
    - 光标点到想插图的位置，点 **插入图片**、直接 **粘贴图片** 或 **拖入图片**；图片自动压缩后入库并插入 Markdown
@@ -193,14 +193,17 @@ https://<用户名>.github.io/<仓库名>/admin
 > 文章本质就是仓库里 `src/content/posts/` 下的一个 Markdown 文件。
 > 所以「发布」= 一次提交，「撤稿」= 删掉那次提交，版本历史你天然就有。
 
-### 封面从哪里找（豆瓣国内直连）
+### 封面从哪里找（Bangumi 优先，失败自动转豆瓣）
 
-后台的文章封面和番剧封面都能点 **搜封面**，弹窗输入标题后搜索豆瓣条目：
+后台的文章封面和番剧封面都能点 **搜封面**，弹窗输入标题后搜索：
 
-- 搜索走 Netlify 的 `/api/covers` 代理（浏览器直连豆瓣会被 CORS 拦）
-- 缩略图和选中后的图片走 `/api/cover-image` 代理（服务端补豆瓣 Referer，并限制只允许 `doubanio.com` 图片域）
-- 选中后由 `uploadCover` 压缩成 WebP/小尺寸并写入 `public/images/covers/`，不依赖外链图床
-- 相关代码：`music-api/netlify/functions/covers.js`、`cover-image.js`、`src/lib/covers.ts`
+1. 先搜 **Bangumi**（Netlify 的 `/api/bangumi-covers` 代理，调用 `api.bgm.tv/v0/search/subjects`，`type=2` 只取动画）
+2. Bangumi 请求失败、超时或返回 0 条时，自动退回 **豆瓣**（`/api/covers` 代理）
+3. 结果图片统一走 `/api/cover-image` 代理：按来源补 `bgm.tv` 或豆瓣 Referer，只允许 `bgm.tv` 与 `doubanio.com` 图片域
+4. 选中后由 `uploadCover` 压缩并写入 `public/images/covers/`，最终不依赖外部图床；国内访客也无需直连 Bangumi 或豆瓣
+
+弹窗底部会显示本次来源：`来源：Bangumi`，或 `来源：豆瓣（Bangumi 搜索失败/无结果，已自动切换）`。
+相关代码：`music-api/netlify/functions/bangumi-covers.js`、`covers.js`、`cover-image.js`、`src/lib/covers.ts`。
 
 ### 在文章里插图
 
@@ -254,8 +257,8 @@ https://<用户名>.github.io/<仓库名>/admin
 
 后台顶部切到 **收藏** 标签，改完按 **保存并发布**：
 
-- **番剧封面**：点 **搜封面** 用豆瓣搜索（国内直连，选中后自动压缩转存到仓库）；
-  也可以粘贴 Bangumi / AniList 图片链接后点 **转存网址** 把图抓进仓库；
+- **番剧封面**：点 **搜封面**（Bangumi 优先，失败自动转豆瓣）选中后自动压缩转存到仓库；
+  也可以粘贴外链后点 **转存网址** 把图抓进仓库；
   或点 **换封面** 直接上传本地图片。封面会先压缩到适合网页的尺寸，再通过
   Git Data API 写入 `public/images/covers/`，文件名带内容指纹，因此不会覆盖旧图，
   也不会因为 CDN 缓存旧文件名而「上传了却不显示」。贴外链时仍保留这张图的原地址，

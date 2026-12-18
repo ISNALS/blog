@@ -20,7 +20,13 @@ import { createPortal } from 'react-dom';
 import { animate } from 'motion/mini';
 import { EASE_OUT } from '@/scripts/motion';
 import { GITHUB, COUNTER } from '@/consts';
-import { coverThumbUrl, fetchCoverImageFile, searchCovers, type CoverResult } from '@/lib/covers';
+import {
+  coverThumbUrl,
+  fetchCoverImageFile,
+  searchCovers,
+  type CoverResult,
+  type CoverSource,
+} from '@/lib/covers';
 import {
   EMPTY_FRONTMATTER as EMPTY,
   mdToHtml,
@@ -1175,6 +1181,8 @@ function CoverSearchDialog({
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<CoverResult[]>([]);
+  const [source, setSource] = useState<CoverSource | null>(null);
+  const [fallback, setFallback] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -1185,10 +1193,14 @@ function CoverSearchDialog({
     if (!q) return;
     setLoading(true);
     setError('');
+    setSource(null);
+    setFallback(false);
     try {
-      const rows = await searchCovers(q);
-      setResults(rows);
-      if (rows.length === 0) setError('豆瓣没有找到条目，换个关键词试试。');
+      const found = await searchCovers(q);
+      setResults(found.items);
+      setSource(found.source);
+      setFallback(found.fallback);
+      if (found.items.length === 0) setError('Bangumi 和豆瓣都没有找到条目，换个关键词试试。');
     } catch (err) {
       setResults([]);
       setError(err instanceof Error ? err.message : '封面搜索暂时不可用');
@@ -1227,7 +1239,7 @@ function CoverSearchDialog({
       const uploaded = await uploadCover(file, token, undefined, import.meta.env.BASE_URL);
       if (!uploaded.ok || !uploaded.data) throw new Error(uploaded.error || '上传失败');
       onPicked(uploaded.data.url);
-      onToast('ok', `封面已转存：${result.title}`);
+      onToast('ok', `封面已转存：${result.title}（${source === 'bangumi' ? 'Bangumi' : '豆瓣'}）`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '封面转存失败';
       setError(msg);
@@ -1275,8 +1287,17 @@ function CoverSearchDialog({
             {loading ? '搜索中…' : '搜索'}
           </button>
         </form>
-        <p className="mono cover-dialog-hint">
-          来源：豆瓣 · 国内网络直连 · 选中后自动压缩并转存到仓库，不依赖 Bangumi。
+        <p
+          className="mono cover-dialog-hint"
+          data-cover-source={source ?? 'auto'}
+          data-cover-fallback={fallback ? 'true' : 'false'}
+        >
+          {source === 'bangumi' && '来源：Bangumi · 选中后自动压缩并转存到仓库'}
+          {source === 'douban' &&
+            (fallback
+              ? '来源：豆瓣（Bangumi 搜索失败/无结果，已自动切换）'
+              : '来源：豆瓣 · 选中后自动压缩并转存到仓库')}
+          {!source && '来源：Bangumi 优先，失败自动转豆瓣 · 选中后压缩并转存到仓库'}
         </p>
         {error && <p className="cover-dialog-err">{error}</p>}
         <div className="cover-results">
