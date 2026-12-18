@@ -208,12 +208,14 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
       import { initMotion } from '../scripts/motion';
       import { hydrateViews } from '../scripts/views';
       import { initPlayer } from '../scripts/player';
+      import { initSpoilers } from '../scripts/spoilers';
 
-      // ClientRouter 换页后要重新初始化（三个函数都幂等，重复调用安全）
+      // ClientRouter 换页后要重新初始化（四个函数都幂等，重复调用安全）
       const boot = () => {
         initMotion(document);
         hydrateViews(document);
         initPlayer(document);
+        initSpoilers(document);
       };
       boot();
       document.addEventListener('astro:page-load', boot);

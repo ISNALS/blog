@@ -324,6 +324,52 @@ try {
   await sleep(250);
   ok('Esc 关闭封面搜索弹窗', await ev(ws, `!document.querySelector('.cover-dialog')`));
 
+  console.log('\n[6] 遮挡 / 批注 / 划线交互');
+  const spoilerTools = await ev(ws, `[...document.querySelectorAll('.md-toolbar button')].map(b => b.textContent.trim())`);
+  ok('工具栏有遮挡/批注/划线按钮', ['遮挡', '批注', '划线'].every((t) => spoilerTools.includes(t)), JSON.stringify(spoilerTools));
+  await ev(
+    ws,
+    `(() => {
+      const ta = document.querySelector('#editor-card textarea');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '测试 ||秘密文字||{批注内容} 和 ~~旧信息~~');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`,
+  );
+  await sleep(700);
+  ok('预览出现遮挡节点并渲染批注气泡', await ev(ws, `!!document.querySelector('.preview .spoiler') && !!document.querySelector('.preview .spoiler-note')`));
+  ok('预览把 ~~文字~~ 渲染成删除线', await ev(ws, `!!document.querySelector('.preview del')`));
+  const spoilerRect = await ev(
+    ws,
+    `(() => {
+      const s = document.querySelector('.preview .spoiler');
+      s.scrollIntoView({ block: 'center' });
+      const r = s.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`,
+  );
+  await rpc(ws, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: spoilerRect.x, y: spoilerRect.y });
+  await sleep(900);
+  ok('悬停不足 2 秒时保持黑幕', !(await ev(ws, `document.querySelector('.preview .spoiler').classList.contains('is-revealed')`)));
+  await sleep(1400);
+  ok('悬停满 2 秒后显示文字', await ev(ws, `document.querySelector('.preview .spoiler').classList.contains('is-revealed')`));
+  await sleep(750);
+  ok(
+    '显示后批注气泡可见且黑幕退场',
+    await ev(
+      ws,
+      `(() => {
+        const n = document.querySelector('.preview .spoiler-note');
+        const c = document.querySelector('.preview .spoiler-curtain');
+        return getComputedStyle(n).visibility === 'visible' && Number(getComputedStyle(n).opacity) > 0.9 && Number(getComputedStyle(c).opacity) < 0.05;
+      })()`,
+    ),
+  );
+  await rpc(ws, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 });
+  await sleep(1100);
+  ok('鼠标移开后恢复黑幕', !(await ev(ws, `document.querySelector('.preview .spoiler').classList.contains('is-revealed')`)));
+
   ws.close();
 } finally {
   chrome.kill();

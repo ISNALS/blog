@@ -95,6 +95,22 @@ ok('引用渲染成 blockquote', pf.mdToHtml('> 引用一句').includes('<blockq
 ok('图片渲染成 img', pf.mdToHtml('![](/blog/images/a.png)').includes('src="/blog/images/a.png"'));
 ok('代码块渲染成 pre', pf.mdToHtml('```\nconst a = 1;\n```').includes('<pre>'));
 
+console.log('\n[5b] Telegram 风格：遮挡 / 批注 / 删除线');
+const spPlain = pf.mdToHtml('前面 ||被遮挡的文字|| 后面');
+ok('普通遮挡生成 spoiler / curtain 结构', spPlain.includes('class="spoiler"') && spPlain.includes('spoiler-body') && spPlain.includes('spoiler-curtain'));
+ok('普通遮挡没有批注节点', !spPlain.includes('spoiler-note') && !spPlain.includes('data-note='));
+const spNote = pf.mdToHtml('||带批注||{这是一条批注}');
+ok('批注写入 data-note 并生成右上角气泡节点', spNote.includes('data-note="这是一条批注"') && spNote.includes('<span class="spoiler-note" role="note">这是一条批注</span>'));
+ok('删除线保留原文并渲染成 del', pf.mdToHtml('~~旧消息~~').includes('<del>旧消息</del>'));
+const spCode = pf.mdToHtml('`||不遮挡||`');
+ok('行内代码里的遮挡标记保持原样', spCode.includes('<code>||不遮挡||</code>') && !spCode.includes('spoiler-body'));
+const spEvilNote = pf.mdToHtml('||x||{<script>alert(1)</script>}');
+ok('批注里的 HTML 被转义', !spEvilNote.includes('<script>') && spEvilNote.includes('&lt;script&gt;'), spEvilNote);
+const spEvilBody = pf.mdToHtml('||<b>粗</b>||');
+ok('遮挡正文里的 HTML 被转义', !spEvilBody.includes('<b>') && spEvilBody.includes('&lt;b&gt;'), spEvilBody);
+const spEvilAttr = pf.mdToHtml('||x||{" onmouseover="alert(1)}');
+ok('批注里的引号无法逃逸属性', !/\sonmouseover\s*=\s*"/i.test(spEvilAttr), spEvilAttr);
+
 console.log('\n[6] 预览渲染：注入防护（这段 HTML 会进 dangerouslySetInnerHTML）');
 const evil = pf.mdToHtml('<script>alert(1)</script>');
 ok('script 标签被转义', !evil.includes('<script>') && evil.includes('&lt;script&gt;'), evil);

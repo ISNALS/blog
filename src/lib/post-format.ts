@@ -134,13 +134,46 @@ export function mdToHtml(md: string): string {
   let inCode = false;
   let inList = false;
 
-  const inline = (s: string) =>
-    esc(s)
+  const inline = (s: string) => {
+    const stash: string[] = [];
+    const hold = (html: string) => `\u0000${stash.push(html) - 1}\u0000`;
+
+    // 先保护行内代码，避免代码里的 ||...|| / ~~...~~ 被误当成效果语法。
+    let working = s.replace(/`([^`]+)`/g, (_m, code: string) => hold(`<code>${esc(code)}</code>`));
+
+    // Telegram 风格遮挡：正文先于其它行内语法处理，内部按纯文本展示，
+    // 这样预览和 Astro 构建（remark-spoiler）行为一致。
+    working = working.replace(
+      /\|\|((?:(?!\u0000)[\s\S])+?)\|\|(?:\{([^{}\u0000]*)\})?/g,
+      (_m, text: string, note: string | undefined) => {
+        const cleanNote = typeof note === 'string' ? note.trim() : '';
+        const noteAttr = cleanNote ? ` data-note="${esc(cleanNote)}"` : '';
+        const noteHtml = cleanNote ? `<span class="spoiler-note" role="note">${esc(cleanNote)}</span>` : '';
+        return hold(
+          `<span class="spoiler"${noteAttr} tabindex="0" role="button" aria-expanded="false">` +
+            `<span class="spoiler-body">${esc(text)}</span>` +
+            `<span class="spoiler-curtain" aria-hidden="true"></span>` +
+            noteHtml +
+            `</span>`,
+        );
+      },
+    );
+
+    let out = esc(working)
       .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt: string, url: string) => `<img alt="${alt}" src="${safeUrl(url)}" />`)
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, text: string, url: string) => `<a href="${safeUrl(url)}">${text}</a>`)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/~~([^~]+)~~/g, '<del>$1</del>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+
+    // 占位符里可能还有占位符（例如遮挡里含行内代码），循环还原到稳定。
+    let previous = '';
+    while (out !== previous) {
+      previous = out;
+      out = out.replace(/\u0000(\d+)\u0000/g, (_m, index: string) => stash[Number(index)] ?? '');
+    }
+    return out;
+  };
 
   for (const raw of lines) {
     if (raw.startsWith('```')) {

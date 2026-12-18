@@ -19,6 +19,7 @@ import {
 import { createPortal } from 'react-dom';
 import { animate } from 'motion/mini';
 import { EASE_OUT } from '@/scripts/motion';
+import { initSpoilers } from '@/scripts/spoilers';
 import { GITHUB, COUNTER } from '@/consts';
 import {
   coverThumbUrl,
@@ -103,6 +104,7 @@ export default function Admin() {
   const [pendingDraft, setPendingDraft] = useState<EditorDraft | null>(null);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const importMdRef = useRef<HTMLInputElement>(null);
 
@@ -376,6 +378,30 @@ export default function Admin() {
     });
   };
 
+  /** 插入 ||遮挡|| 或 ||遮挡||{批注}；选中文字时保留原文，光标停在可替换的正文上。 */
+  const applySpoiler = (note = '') => {
+    applyEdit((body, start, end) => {
+      const selected = body.slice(start, end) || '被遮挡的文字';
+      const safeText = selected.replace(/\|\|/g, '｜｜');
+      const cleanNote = note
+        .trim()
+        .replace(/[{}]/g, (ch) => (ch === '{' ? '｛' : '｝'))
+        .replace(/\|\|/g, '｜｜');
+      const wrapped = `||${safeText}||${cleanNote ? `{${cleanNote}}` : ''}`;
+      return {
+        body: body.slice(0, start) + wrapped + body.slice(end),
+        start: start + 2,
+        end: start + 2 + safeText.length,
+      };
+    });
+  };
+
+  const onSpoilerNote = () => {
+    const note = window.prompt('批注内容（显示在文字右上角）', '');
+    if (note === null) return;
+    applySpoiler(note);
+  };
+
   const insertImageUrl = (url: string, alt = '') => insertText(`\n![${alt}](${url})\n`);
 
   const onPickImage = async (file: File) => {
@@ -421,6 +447,10 @@ export default function Admin() {
   };
 
   const previewHtml = useMemo(() => mdToHtml(editing.body), [editing.body]);
+
+  useEffect(() => {
+    initSpoilers(previewRef.current);
+  }, [previewHtml, preview]);
 
   /* ── 未连接：token 门 ─────────────────────────────────────────────────── */
   if (!who) {
@@ -721,6 +751,9 @@ export default function Admin() {
             <button type="button" onClick={() => wrapSelection('\n## ', '\n', '小标题')}>H2</button>
             <button type="button" onClick={() => wrapSelection('**', '**', '加粗文字')}>B</button>
             <button type="button" onClick={() => wrapSelection('*', '*', '斜体文字')}>I</button>
+            <button type="button" title="遮挡文字；悬停 2 秒后显示" onClick={() => applySpoiler()}>遮挡</button>
+            <button type="button" title="遮挡并添加右上角批注" onClick={onSpoilerNote}>批注</button>
+            <button type="button" title="删除线：保留文字但划掉" onClick={() => wrapSelection('~~', '~~', '被划掉的文字')}>划线</button>
             <button type="button" onClick={() => wrapSelection('\n> ', '\n', '引用')}>引用</button>
             <button type="button" onClick={() => wrapSelection('`', '`', '代码')}>代码</button>
             <button type="button" onClick={() => wrapSelection('\n```\n', '\n```\n', '代码块')}>代码块</button>
@@ -747,7 +780,7 @@ export default function Admin() {
             />
             {preview && (
               <div className="preview">
-                <div className="prose" dangerouslySetInnerHTML={{ __html: previewHtml }} />
+                <div ref={previewRef} className="prose" dangerouslySetInnerHTML={{ __html: previewHtml }} />
                 {images.length > 0 && (
                   <details className="imgpick">
                     <summary className="mono">已上传图片（点击插入）</summary>
@@ -1465,7 +1498,7 @@ function AdminStyles() {
         .cover-search-row { flex-wrap: wrap; }
         .cover-search-row button { width: 100%; }
       }
-      .preview { border: 1px solid var(--line); padding: 1rem 1.2rem; max-height: 32rem; overflow: auto; }
+      .preview { border: 1px solid var(--line); padding: 2.2rem 1.2rem 1rem; max-height: 32rem; overflow: auto; }
       .preview .prose { font-size: .95rem; }
       .preview h1 { font-size: 1.5rem; } .preview h2 { font-size: 1.25rem; margin-top: 1.4em; }
       .preview h3 { font-size: 1.1rem; margin-top: 1.2em; }

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import react from '@astrojs/react';
+import remarkSpoiler from './src/lib/remark-spoiler.mjs';
 
 // 站点地址：
 //   - 用户主页仓库（<user>.github.io）→ SITE 与 BASE 都用根
@@ -30,6 +31,8 @@ export default defineConfig({
     react(),
   ],
   markdown: {
+    // ||文字|| 黑幕、||文字||{批注} 黑幕+批注；由 src/lib/remark-spoiler.mjs 转成可交互 HTML。
+    remarkPlugins: [remarkSpoiler],
     // 代码高亮：Shiki，双主题（浅/深各一套，由 CSS 变量切换）
     shikiConfig: {
       themes: { light: 'github-light', dark: 'github-dark-dimmed' },
