@@ -9,13 +9,15 @@
  */
 import { ClientRouter } from 'astro:transitions';
 import { SITE, NAV, GITHUB } from '../consts';
-import { loadShelf } from '../lib/shelf';
+import { loadShelf, neteasePlaylistEmbedUrl } from '../lib/shelf';
 import '../styles/global.css';
 
-// 音乐清单在构建期读进来：播放器的曲目列表要是静态 HTML，
-// 否则 JS 一慢，悬浮窗会先空着再"长"出来。
+// 音乐只来自构建期读入的网易云公开歌单 ID。没有配置 ID 时不渲染播放器，
+// 避免挂一个空壳在角落；配置由 /admin 的收藏面板写入 public/shelf.json。
 const shelf = loadShelf();
-const tracks = shelf.music;
+const playlistId = shelf.neteasePlaylistId;
+const playlistUrl = neteasePlaylistEmbedUrl(playlistId);
+const musicTitle = shelf.musicTitle || '我喜欢的音乐';
 
 interface Props {
   title?: string;
@@ -134,56 +136,50 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
     </main>
 
     {/*
-      悬浮音乐播放器。只在清单非空时渲染 —— 没歌的时候挂一个空壳在角落里
-      既占地方又让人疑惑。transition:persist 让换页时音频元素不被重建，
-      音乐才能跨页继续放（详见 src/scripts/player.ts）。
+      悬浮音乐播放器：只嵌入网易云官方公开歌单（type=0）。
+      默认收起，避免第三方 iframe 拖慢首屏；点开才加载播放器。
+      transition:persist 让展开后的 iframe 在站内换页时保持存活，音乐可继续播放。
+      不再有本地 audio 元素、音量/曲目列表或上传音频入口。
     */}
-    {tracks.length > 0 && (
-      <div class="player" data-player data-tracks={JSON.stringify(tracks)} transition:persist>
-        <audio data-player-audio preload="metadata" loop={false}></audio>
-
-        <div class="player-main">
-          <div class="player-cover" data-player-cover hidden>
-            <img src="" alt="" loading="lazy" decoding="async" />
-          </div>
-          <div class="player-meta">
-            <p class="player-title" data-player-title>—</p>
-            <p class="player-artist" data-player-artist></p>
-            <p class="player-state" data-player-state></p>
-          </div>
-          <div class="player-btns">
-            <button type="button" data-player-prev aria-label="上一首">‹</button>
-            <button type="button" data-player-toggle aria-label="播放" class="player-play">
-              <span class="player-play-icon" aria-hidden="true"></span>
-            </button>
-            <button type="button" data-player-next aria-label="下一首">›</button>
+    {playlistId && playlistUrl && (
+      <div
+        class="player"
+        data-player
+        data-netease-id={playlistId}
+        data-netease-url={playlistUrl}
+        transition:persist
+      >
+        <div class="player-panel" id="netease-player-panel" data-player-panel hidden>
+          <div class="player-head">
+            <div>
+              <p class="player-eyebrow mono">NETEASE / LIKED</p>
+              <p class="player-heading">{musicTitle}</p>
+            </div>
             <button
               type="button"
-              data-player-list-toggle
-              aria-label="曲目列表"
-              aria-expanded="false">≡</button
-            >
+              class="player-close"
+              data-player-close
+              aria-label="收起播放器面板（音乐继续播放）"
+              title="收起面板，音乐继续播放">×</button>
           </div>
+          <iframe
+            data-player-frame
+            title={`网易云音乐歌单：${musicTitle}`}
+            width="100%"
+            height="430"
+            allow="autoplay; encrypted-media"
+            loading="lazy"></iframe>
+          <p class="player-foot mono">官方播放器 · 仅此一张歌单</p>
         </div>
-
-        <div class="player-extra" data-player-extra hidden>
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            data-player-vol
-            aria-label="音量"
-          />
-          <ol class="player-list" data-player-list hidden>
-            {tracks.map((t) => (
-              <li data-player-item>
-                <span class="player-item-title">{t.title}</span>
-                {t.artist && <span class="player-item-artist">{t.artist}</span>}
-              </li>
-            ))}
-          </ol>
-        </div>
+        <button
+          type="button"
+          class="player-toggle"
+          data-player-toggle
+          aria-expanded="false"
+          aria-controls="netease-player-panel">
+          <span class="player-toggle-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="player-toggle-text">{musicTitle}</span>
+        </button>
       </div>
     )}
 
@@ -369,252 +365,196 @@ const isCurrent = (href: string) => norm(href.replace(base, '')) === here;
         opacity: 0.85;
       }
 
-      /* ── 悬浮音乐播放器 ───────────────────────────────────────────────────
-         固定在右下角，暗底 + 细边，和站点的刊物气质一致（不做圆润的播放器皮肤）。
-         收起状态只有封面/曲名 + 播放键；展开才出现音量与曲目列表，
-         这样它平时"在场但不抢戏"。
+      /* ── 悬浮音乐播放器：只嵌网易云官方公开歌单 ──────────────────────────
+         收起时只是右下角一个「我喜欢的音乐」按钮；点开才加载 iframe。
+         面板内部保留网易云官方界面（跨域 iframe 无法改它的样式），
+         外框继续沿用站点的暗底、细边与等宽标签。
          ------------------------------------------------------------------ */
       .player {
         position: fixed;
         right: clamp(0.75rem, 2vw, 1.5rem);
         bottom: clamp(0.75rem, 2vw, 1.5rem);
         z-index: 60;
-        width: min(22rem, calc(100vw - 1.5rem));
-        background: color-mix(in srgb, var(--bg) 88%, transparent);
-        backdrop-filter: blur(14px) saturate(1.1);
-        border: 1px solid var(--line-2);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 0.55rem;
+        max-width: calc(100vw - 1.5rem);
         font-family: var(--mono);
-        font-size: 0.72rem;
       }
 
-      .player-main {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        align-items: center;
-        gap: 0.75rem;
-        padding: 0.6rem 0.7rem;
-      }
-
-      .player-cover {
-        width: 2.6rem;
-        height: 2.6rem;
+      .player-panel {
+        width: min(23rem, calc(100vw - 1.5rem));
+        background: #fff;
+        color: #222;
+        border: 1px solid var(--line-2);
+        box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.45);
         overflow: hidden;
-        border: 1px solid var(--line);
-        flex: none;
       }
-      .player-cover img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        display: block;
-      }
-
-      .player-meta {
-        min-width: 0;
-      }
-      .player-title {
-        margin: 0;
-        color: var(--ink);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .player-artist {
-        margin: 0.15rem 0 0;
-        color: var(--ink-3);
-        font-size: 0.66rem;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .player-state {
-        margin: 0.15rem 0 0;
-        color: var(--accent);
-        font-size: 0.64rem;
-        letter-spacing: 0.04em;
-      }
-      .player-state:empty {
+      .player-panel[hidden] {
         display: none;
       }
 
-      .player-btns {
+      .player-head {
         display: flex;
         align-items: center;
-        gap: 0.15rem;
-      }
-      .player-btns button {
-        width: 1.6rem;
-        height: 1.6rem;
-        display: grid;
-        place-items: center;
-        background: none;
-        border: 0;
-        color: var(--ink-2);
-        font-size: 0.95rem;
-        line-height: 1;
-        cursor: pointer;
-        transition: color var(--dur-1) var(--ease-out);
-      }
-      .player-btns button:hover {
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.65rem 0.8rem;
+        background: var(--bg);
         color: var(--ink);
-      }
-
-      .player-play {
-        width: 2rem !important;
-        height: 2rem !important;
-        border: 1px solid var(--line-2) !important;
-        color: var(--ink) !important;
-      }
-      /* 播放/暂停图标用纯 CSS 画，少两个资源请求 */
-      .player-play-icon {
-        width: 0;
-        height: 0;
-        border-style: solid;
-        border-width: 5px 0 5px 8px;
-        border-color: transparent transparent transparent var(--ink);
-        margin-left: 2px;
-      }
-      .player[data-playing='true'] .player-play-icon {
-        width: 9px;
-        height: 10px;
-        border: 0;
-        margin-left: 0;
-        background:
-          linear-gradient(var(--ink), var(--ink)) 0 0 / 3px 100% no-repeat,
-          linear-gradient(var(--ink), var(--ink)) 6px 0 / 3px 100% no-repeat;
-      }
-
-      .player-extra {
-        border-top: 1px solid var(--line);
-        padding: 0.5rem 0.7rem 0.6rem;
-      }
-      .player-extra[hidden] {
-        display: none;
-      }
-
-      .player input[type='range'] {
-        width: 100%;
-        height: 2px;
-        appearance: none;
-        background: var(--line-2);
-        outline: none;
-      }
-      .player input[type='range']::-webkit-slider-thumb {
-        appearance: none;
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background: var(--accent);
-        cursor: pointer;
-      }
-      .player input[type='range']::-moz-range-thumb {
-        width: 9px;
-        height: 9px;
-        border: 0;
-        border-radius: 50%;
-        background: var(--accent);
-        cursor: pointer;
-      }
-
-      .player-list {
-        list-style: none;
-        margin: 0.6rem 0 0;
-        padding: 0;
-        max-height: 9rem;
-        overflow-y: auto;
-      }
-      .player-list[hidden] {
-        display: none;
-      }
-      .player-list li {
-        display: flex;
-        align-items: baseline;
-        gap: 0.5rem;
-        padding: 0.3rem 0.2rem;
         border-bottom: 1px solid var(--line);
-        color: var(--ink-2);
-        cursor: pointer;
-        transition: color var(--dur-1) var(--ease-out);
       }
-      .player-list li:hover {
-        color: var(--ink);
-      }
-      .player-list li[aria-current='true'] {
+      .player-eyebrow {
+        margin: 0 0 0.15rem;
         color: var(--accent);
+        font-size: 0.56rem !important;
+        letter-spacing: 0.12em;
       }
-      .player-item-title {
+      .player-heading {
+        margin: 0;
+        font-family: var(--serif);
+        font-size: 1rem;
+        line-height: 1.3;
+      }
+      .player-close {
+        flex: none;
+        width: 1.8rem;
+        height: 1.8rem;
+        background: none;
+        border: 1px solid var(--line-2);
+        color: var(--ink-2);
+        font: inherit;
+        font-size: 1.1rem;
+        line-height: 1;
+        transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
+      }
+      .player-close:hover {
+        color: var(--ink);
+        border-color: var(--accent);
+      }
+
+      .player iframe {
+        display: block;
+        width: 100%;
+        height: 430px;
+        border: 0;
+        background: #fff;
+      }
+      .player-foot {
+        margin: 0;
+        padding: 0.45rem 0.8rem;
+        background: var(--bg);
+        color: var(--ink-3);
+        border-top: 1px solid var(--line);
+        font-size: 0.58rem;
+        letter-spacing: 0.04em;
+        text-transform: none;
+      }
+
+      .player-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.55rem;
+        padding: 0.55rem 0.8rem;
+        background: color-mix(in srgb, var(--bg) 92%, transparent);
+        backdrop-filter: blur(12px);
+        border: 1px solid var(--accent);
+        color: var(--ink);
+        font: inherit;
+        font-size: 0.68rem;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.35);
+        transition: color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+      }
+      .player-toggle:hover,
+      .player[data-open='true'] .player-toggle {
+        background: var(--accent);
+        color: #fff;
+      }
+      .player-toggle-mark {
+        display: grid;
+        grid-template-columns: repeat(2, 4px);
+        gap: 2px;
+        width: 10px;
+        height: 10px;
+      }
+      .player-toggle-mark i {
+        display: block;
+        width: 4px;
+        height: 4px;
+        background: currentColor;
+      }
+      .player-toggle-mark i:nth-child(2),
+      .player-toggle-mark i:nth-child(3) {
+        opacity: 0.45;
+      }
+      .player-toggle-text {
+        max-width: 12rem;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .player-item-artist {
-        margin-left: auto;
-        color: var(--ink-3);
-        font-size: 0.64rem;
-        white-space: nowrap;
-      }
 
-      /* 窄屏：别遮住正文，缩成一个只留播放键的小条 */
       @media (max-width: 30rem) {
         .player {
-          width: auto;
-          left: auto;
+          right: 0.5rem;
+          bottom: 0.5rem;
+          max-width: calc(100vw - 1rem);
         }
-        .player-main {
-          gap: 0.5rem;
-        }
-        .player-cover {
-          width: 2rem;
-          height: 2rem;
+        .player-panel {
+          width: calc(100vw - 1rem);
         }
       }
 
-      /* ── 鼠标指针美化（仅桌面端）─────────────────────────────────────────
-         自己画一个更粗、带黑边的箭头。两个必须踩准的点：
-         ① 热区：SVG 的 (1,1) 是箭尖，所以 pointer 必须写 `1 1`，
-            否则点击判定会偏出去十几像素，用户会觉得"点不准"。
-         ② 只在 `(hover: hover) and (pointer: fine)` 下生效 —— 触屏设备没有指针，
-            套上去只会白白多下载两个 data URI。
-         黑边用 stroke 画在外圈：这样在任何底色上都看得清（深色站点尤其需要）。
+      /* ── 像素鼠标指针（仅桌面端）──────────────────────────────────────────
+         用 13×17 像素网格手绘右向箭头，再按整数倍放大；每个像素就是一块矩形，
+         shape-rendering='crispEdges' 禁止浏览器做抗锯齿，得到真正的像素边缘。
+         ① 热区：白/橙箭头都是 26×34 图，尖端在 (2,2)，所以写 `2 2`；
+         ② 只在 `(hover: hover) and (pointer: fine)` 下生效，触屏不加载；
+         ③ 颜色规则保持旧版：普通区域白色，链接/按钮/导航栏橙色；导航栏文字
+            悬停变色仍由上方 `.nav a:hover` 管，不在这里改。
          ------------------------------------------------------------------ */
       @media (hover: hover) and (pointer: fine) {
         body,
-        a,
-        button,
+        [role='button'],
         summary,
-        label,
-        input[type='range'],
-        [role='button'] {
+        label {
           cursor:
-            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='34' viewBox='0 0 34 34'%3E%3Cpath d='M4 2 L4 26 L10.5 20 L14.5 30 L19 28 L15 18.5 L23 18Z' fill='%23f2f0ec' stroke='%23000000' stroke-width='2.6' stroke-linejoin='round'/%3E%3C/svg%3E")
-              1 1,
+            url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'26'%20height%3D'34'%20viewBox%3D'0%200%2013%2017'%20shape-rendering%3D'crispEdges'%3E%3Cpath%20fill%3D'%23000'%20d%3D'M0%200h3v1h-3zM0%201h4v1h-4zM0%202h5v1h-5zM0%203h6v1h-6zM0%204h7v1h-7zM0%205h8v1h-8zM0%206h9v1h-9zM0%207h10v1h-10zM0%208h11v1h-11zM0%209h12v1h-12zM0%2010h13v1h-13zM0%2011h13v1h-13zM0%2012h13v1h-13zM0%2013h13v1h-13zM0%2014h6v1h-6zM8%2014h5v1h-5zM0%2015h5v1h-5zM9%2015h4v1h-4zM0%2016h4v1h-4zM10%2016h3v1h-3z'%2F%3E%3Cpath%20fill%3D'%23f2f0ec'%20d%3D'M1%201h1v1h-1zM1%202h2v1h-2zM1%203h3v1h-3zM1%204h4v1h-4zM1%205h5v1h-5zM1%206h6v1h-6zM1%207h7v1h-7zM1%208h8v1h-8zM1%209h9v1h-9zM1%2010h10v1h-10zM1%2011h11v1h-11zM1%2012h5v1h-5zM8%2012h4v1h-4zM1%2013h4v1h-4zM9%2013h3v1h-3zM1%2014h3v1h-3zM10%2014h2v1h-2zM1%2015h2v1h-2zM11%2015h1v1h-1z'%2F%3E%3C%2Fsvg%3E")
+              2 2,
             auto;
         }
         input[type='text'],
         input[type='email'],
         input[type='search'],
+        input[type='url'],
+        input:not([type]),
         textarea {
-          cursor: text;
-        }
-        button,
-        [role='button'],
-        a {
           cursor:
-            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='34' viewBox='0 0 34 34'%3E%3Cpath d='M4 2 L4 26 L10.5 20 L14.5 30 L19 28 L15 18.5 L23 18Z' fill='%23d96f4a' stroke='%23000000' stroke-width='2.6' stroke-linejoin='round'/%3E%3C/svg%3E")
-              1 1,
-            pointer;
+            url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'20'%20height%3D'36'%20viewBox%3D'0%200%2010%2018'%20shape-rendering%3D'crispEdges'%3E%3Cpath%20fill%3D'%23000'%20d%3D'M1%200h9v1h-9zM1%201h9v1h-9zM1%202h9v1h-9zM3%203h5v1h-5zM3%204h5v1h-5zM4%205h3v1h-3zM4%206h3v1h-3zM4%207h3v1h-3zM4%208h3v1h-3zM4%209h3v1h-3zM4%2010h3v1h-3zM4%2011h3v1h-3zM4%2012h3v1h-3zM4%2013h3v1h-3zM3%2014h5v1h-5zM1%2015h9v1h-9zM1%2016h9v1h-9zM1%2017h9v1h-9z'%2F%3E%3Cpath%20fill%3D'%23f2f0ec'%20d%3D'M2%201h7v1h-7zM5%202h1v1h-1zM4%203h3v1h-3zM5%204h1v1h-1zM5%205h1v1h-1zM5%206h1v1h-1zM5%207h1v1h-1zM5%208h1v1h-1zM5%209h1v1h-1zM5%2010h1v1h-1zM5%2011h1v1h-1zM5%2012h1v1h-1zM5%2013h1v1h-1zM5%2014h1v1h-1zM4%2015h3v1h-3zM2%2016h7v1h-7z'%2F%3E%3C%2Fsvg%3E")
+              10 18,
+            text;
         }
-      }
-      /* 无障碍：系统偏好减少动效时，指针也换回系统默认：
-         自定义指针在部分人眼里是干扰，这条策略和动效是一回事。 */
-      @media (prefers-reduced-motion: reduce) {
-        body,
         a,
         button,
+        input[type='range'],
+        select,
+        [role='button'],
         summary,
-        label,
-        [role='button'] {
-          cursor: auto;
+        label {
+          cursor:
+            url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'26'%20height%3D'34'%20viewBox%3D'0%200%2013%2017'%20shape-rendering%3D'crispEdges'%3E%3Cpath%20fill%3D'%23000'%20d%3D'M0%200h3v1h-3zM0%201h4v1h-4zM0%202h5v1h-5zM0%203h6v1h-6zM0%204h7v1h-7zM0%205h8v1h-8zM0%206h9v1h-9zM0%207h10v1h-10zM0%208h11v1h-11zM0%209h12v1h-12zM0%2010h13v1h-13zM0%2011h13v1h-13zM0%2012h13v1h-13zM0%2013h13v1h-13zM0%2014h6v1h-6zM8%2014h5v1h-5zM0%2015h5v1h-5zM9%2015h4v1h-4zM0%2016h4v1h-4zM10%2016h3v1h-3z'%2F%3E%3Cpath%20fill%3D'%23d96f4a'%20d%3D'M1%201h1v1h-1zM1%202h2v1h-2zM1%203h3v1h-3zM1%204h4v1h-4zM1%205h5v1h-5zM1%206h6v1h-6zM1%207h7v1h-7zM1%208h8v1h-8zM1%209h9v1h-9zM1%2010h10v1h-10zM1%2011h11v1h-11zM1%2012h5v1h-5zM8%2012h4v1h-4zM1%2013h4v1h-4zM9%2013h3v1h-3zM1%2014h3v1h-3zM10%2014h2v1h-2zM1%2015h2v1h-2zM11%2015h1v1h-1z'%2F%3E%3C%2Fsvg%3E")
+              2 2,
+            pointer;
+        }
+        /* 顶部导航栏沿用橙色像素指针；悬停文字颜色仍由 .nav a:hover 控制。 */
+        .site-head .nav a {
+          cursor:
+            url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'26'%20height%3D'34'%20viewBox%3D'0%200%2013%2017'%20shape-rendering%3D'crispEdges'%3E%3Cpath%20fill%3D'%23000'%20d%3D'M0%200h3v1h-3zM0%201h4v1h-4zM0%202h5v1h-5zM0%203h6v1h-6zM0%204h7v1h-7zM0%205h8v1h-8zM0%206h9v1h-9zM0%207h10v1h-10zM0%208h11v1h-11zM0%209h12v1h-12zM0%2010h13v1h-13zM0%2011h13v1h-13zM0%2012h13v1h-13zM0%2013h13v1h-13zM0%2014h6v1h-6zM8%2014h5v1h-5zM0%2015h5v1h-5zM9%2015h4v1h-4zM0%2016h4v1h-4zM10%2016h3v1h-3z'%2F%3E%3Cpath%20fill%3D'%23d96f4a'%20d%3D'M1%201h1v1h-1zM1%202h2v1h-2zM1%203h3v1h-3zM1%204h4v1h-4zM1%205h5v1h-5zM1%206h6v1h-6zM1%207h7v1h-7zM1%208h8v1h-8zM1%209h9v1h-9zM1%2010h10v1h-10zM1%2011h11v1h-11zM1%2012h5v1h-5zM8%2012h4v1h-4zM1%2013h4v1h-4zM9%2013h3v1h-3zM1%2014h3v1h-3zM10%2014h2v1h-2zM1%2015h2v1h-2zM11%2015h1v1h-1z'%2F%3E%3C%2Fsvg%3E")
+              2 2,
+            pointer;
         }
       }
     </style>

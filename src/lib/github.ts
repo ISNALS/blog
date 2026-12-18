@@ -192,10 +192,6 @@ const safeImageName = (name: string) => {
  *  这里留一点余量：base64 会把体积放大约 1/3，所以按原始字节数卡在 950KB 更稳。 */
 const SIZE_LIMIT = 950 * 1024;
 
-/** 音频走 Git Data API，单文件上限 100 MB；这里卡在 24 MB —— 再大的文件
- *  对阅读型的个人站点来说只是负担（访客要等它下载），不如让他先压一下。 */
-const AUDIO_LIMIT = 24 * 1024 * 1024;
-
 /** 把 Uint8Array 转成紧凑的 base64（不能用 btoa 直接处理二进制） */
 const bytesToBase64 = (buf: Uint8Array) => {
   let bin = '';
@@ -279,39 +275,6 @@ export async function uploadViaGitData(
   return { ok: true, status: 200, data: { path: repoPathInRepo, commit: commit.data.sha } };
 }
 
-/** 上传音频：路径固定在 public/audio 下，走 Git Data API（可传大文件）。
- *  同名文件直接覆盖为新提交 —— 音频没有"更新必须带 sha"的限制，因为
- *  每一次都是一棵新 tree、一个新提交，不存在 sha 冲突。 */
-export async function uploadAudio(
-  file: File,
-  token: string,
-  onProgress?: (pct: number) => void,
-  baseUrl?: string,
-): Promise<ApiResult<{ path: string; url: string }>> {
-  if (file.size > AUDIO_LIMIT) {
-    const mb = (file.size / 1024 / 1024).toFixed(1);
-    return {
-      ok: false,
-      status: 413,
-      error:
-        `音频 ${mb} MB，超过 ${Math.round(AUDIO_LIMIT / 1024 / 1024)} MB 上限。` +
-        `建议先用 128kbps 的 MP3 或 Opus 重新导出一遍（一首歌通常能压到 3–5 MB），` +
-        `毕竟访客要把它下载下来才能听。`,
-    };
-  }
-
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  onProgress?.(50);
-  const safe = safeImageName(file.name);
-  const path = `${GITHUB.audioDir}/${safe}`;
-  const r = await uploadViaGitData(bytes, path, `audio: ${path}`, token);
-  if (!r.ok) return { ok: false, status: r.status, error: r.error };
-  onProgress?.(100);
-  const base = (baseUrl ?? import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');
-  return { ok: true, status: 200, data: { path, url: `${base}/audio/${safe}` } };
-}
-
-
 /** 上传图片：二进制走 base64，路径固定在 public/images 下 */
 export async function uploadImage(
   file: File,
@@ -353,6 +316,199 @@ export async function uploadImage(
   onProgress?.(100);
   const base = (baseUrl ?? import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');
   return { ok: true, status: 200, data: { path, url: `${base}/images/${stamp}-${safe}` } };
+}
+
+/** 封面文件上限：压缩失败时也允许原图走 Git Data API；普通文章插图仍用上面的 950KB 通道。 */
+const COVER_LIMIT = 12 * 1024 * 1024;
+const COVER_MAX_EDGE = 1400;
+const COVER_TARGET_BYTES = 900 * 1024;
+
+interface EncodedCover {
+  bytes: Uint8Array;
+  ext: string;
+  mime: string;
+}
+
+const bytesFromBlob = async (blob: Blob) => new Uint8Array(await blob.arrayBuffer());
+
+/** 不依赖库的短内容指纹：封面文件名用它区分内容，同时避免同名文件互相覆盖/缓存旧图。 */
+const shortHash = async (bytes: Uint8Array) => {
+  const view = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  if (globalThis.crypto?.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', view);
+    return Array.from(new Uint8Array(digest, 0, 4), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i += 1) {
+    h ^= bytes[i]!;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+};
+
+const canvasToBlob = (canvas: HTMLCanvasElement, type: string, quality: number) =>
+  new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+
+/**
+ * 把封面压成适合网页的尺寸，解决"原图太大上传失败/打开慢/加载不出来"。
+ *
+ * - 只缩小，不裁切：保留 Bangumi 封面原始比例；
+ * - 输出 WebP（支持透明），尽量控制在 900 KB 内；画布不可用/图片损坏/动图则原样保留；
+ * - 任何失败都退化为原文件，不阻断上传。
+ */
+async function encodeCover(file: File): Promise<EncodedCover> {
+  const original = async (): Promise<EncodedCover> => ({
+    bytes: await bytesFromBlob(file),
+    ext: (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png',
+    mime: file.type || 'image/png',
+  });
+
+  if (typeof document === 'undefined' || file.type === 'image/gif') return original();
+
+  let source: ImageBitmap | HTMLImageElement | null = null;
+  let objectUrl = '';
+  try {
+    let width = 0;
+    let height = 0;
+    if (typeof createImageBitmap === 'function') {
+      source = await createImageBitmap(file);
+      width = source.width;
+      height = source.height;
+    } else {
+      objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.decoding = 'async';
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('图片解码失败'));
+        img.src = objectUrl;
+      });
+      source = img;
+      width = img.naturalWidth;
+      height = img.naturalHeight;
+    }
+    if (!width || !height) return original();
+
+    // 小图且体积很小时不必重编码，保留原始画质。
+    if (width <= COVER_MAX_EDGE && height <= COVER_MAX_EDGE && file.size <= 500 * 1024) {
+      return original();
+    }
+
+    let canvas = document.createElement('canvas');
+    const draw = (maxEdge: number) => {
+      const scale = Math.min(1, maxEdge / Math.max(width, height));
+      const w = Math.max(1, Math.round(width * scale));
+      const h = Math.max(1, Math.round(height * scale));
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('画布不可用');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(source as CanvasImageSource, 0, 0, w, h);
+    };
+
+    for (const edge of [COVER_MAX_EDGE, 1100, 800]) {
+      canvas = document.createElement('canvas');
+      draw(edge);
+      for (const quality of [0.86, 0.78, 0.7]) {
+        const blob = await canvasToBlob(canvas, 'image/webp', quality);
+        if (blob && blob.size > 0 && blob.size <= COVER_TARGET_BYTES) {
+          return { bytes: await bytesFromBlob(blob), ext: 'webp', mime: 'image/webp' };
+        }
+      }
+    }
+    return original();
+  } catch {
+    return original();
+  } finally {
+    if (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap) source.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
+/**
+ * 上传番剧封面：压缩 → 唯一文件名 → Git Data API。
+ *
+ * 和普通 uploadImage 的区别：
+ *   1. 不再受 Contents API 的 1 MB 限制（Git Data API 单文件上限大得多）；
+ *   2. 文件名带内容指纹，新封面不会覆盖旧图，也不会被 GitHub Pages/CDN 的旧缓存命中；
+ *   3. 固定放到 public/images/covers/，与文章插图分开，构建后路径稳定。
+ */
+export async function uploadCover(
+  file: File,
+  token: string,
+  onProgress?: (pct: number) => void,
+  baseUrl?: string,
+): Promise<ApiResult<{ path: string; url: string }>> {
+  if (!file.type.startsWith('image/')) {
+    return { ok: false, status: 415, error: '请选择图片文件（JPG / PNG / WebP / GIF）。' };
+  }
+  if (file.size > COVER_LIMIT) {
+    const mb = (file.size / 1024 / 1024).toFixed(1);
+    return {
+      ok: false,
+      status: 413,
+      error: `封面 ${mb} MB，超过 ${Math.round(COVER_LIMIT / 1024 / 1024)} MB 上限。请先压到 2 MB 以内再上传。`,
+    };
+  }
+
+  onProgress?.(15);
+  const encoded = await encodeCover(file);
+  onProgress?.(45);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const hash = await shortHash(encoded.bytes);
+  const name = `cover-${stamp}-${hash}.${encoded.ext}`;
+  const path = `${GITHUB.imagesDir}/covers/${name}`;
+
+  onProgress?.(60);
+  const r = await uploadViaGitData(encoded.bytes, path, `cover: ${name}`, token);
+  if (!r.ok) return { ok: false, status: r.status, error: r.error };
+  onProgress?.(100);
+
+  const base = (baseUrl ?? import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');
+  return { ok: true, status: 200, data: { path, url: `${base}/images/covers/${name}` } };
+}
+
+/**
+ * 从外部图片网址（例如 Bangumi 封面）抓取并转存进仓库。
+ * 只在后台当前浏览器里请求；Bangumi 图床带 CORS 允许跨域读取。
+ * 请求失败时不影响"本地选图上传"这条主路径。
+ */
+export async function importCoverFromUrl(
+  url: string,
+  token: string,
+  onProgress?: (pct: number) => void,
+  baseUrl?: string,
+): Promise<ApiResult<{ path: string; url: string }>> {
+  const raw = url.trim();
+  if (!/^https?:\/\//i.test(raw)) {
+    return { ok: false, status: 400, error: '封面网址需要以 http:// 或 https:// 开头。' };
+  }
+  try {
+    onProgress?.(5);
+    const res = await fetch(raw, { mode: 'cors', credentials: 'omit' });
+    if (!res.ok) return { ok: false, status: res.status, error: `抓取图片失败：HTTP ${res.status}` };
+    const type = (res.headers.get('content-type') || '').split(';')[0]!.trim().toLowerCase();
+    if (!type.startsWith('image/')) {
+      return { ok: false, status: 415, error: '这个网址返回的不是图片（可能是网页或防盗链响应）。' };
+    }
+    const blob = await res.blob();
+    if (blob.size > COVER_LIMIT) {
+      return { ok: false, status: 413, error: '远程图片超过 12 MB，请换一张更小的封面。' };
+    }
+    const fallbackName = decodeURIComponent(new URL(raw).pathname.split('/').pop() || 'cover.jpg');
+    const file = new File([blob], fallbackName, { type });
+    return uploadCover(file, token, onProgress, baseUrl);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error:
+        `读取远程图片失败：${err instanceof Error ? err.message : '网络错误'}。` +
+        '可以先在浏览器打开图片并保存，再用「换封面」上传。',
+    };
+  }
 }
 
 /** 仓库里已有的图片（供"插入图片"选择） */

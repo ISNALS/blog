@@ -45,6 +45,7 @@ registerHooks({
 /* ── 假 GitHub：只实现客户端用到的那几个端点 ─────────────────────────────── */
 type Blob = { content: string; sha: string };
 const store = new Map<string, Blob>();
+const gitBlobs = new Map<string, string>(); // blob sha → binary string（跨请求保留）
 const commits: string[] = [];
 const log: string[] = [];
 let shaSeq = 0;
@@ -90,6 +91,56 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
         'src/index.ts', // 目录外的文件，派生列表时不该出现
       ].map((path) => ({ path, type: 'blob', sha: store.get(path)?.sha ?? 'x' })),
     });
+  }
+
+  /* ── Git Data API（封面上传 uploadCover 走这条通道）────────────────────── */
+  if (p === `${REPO_PATH}/git/blobs` && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const body = JSON.parse(raw) as { content: string; encoding: string };
+      if (body.encoding !== 'base64') return json(res, 400, { message: 'encoding must be base64' });
+      const sha = nextSha();
+      gitBlobs.set(sha, Buffer.from(body.content, 'base64').toString('binary'));
+      json(res, 201, { sha });
+    });
+    return;
+  }
+  if (p === `${REPO_PATH}/git/ref/heads/${GITHUB.branch}` && req.method === 'GET') {
+    return json(res, 200, { object: { sha: 'head-sha' } });
+  }
+  if (p === `${REPO_PATH}/git/commits/head-sha` && req.method === 'GET') {
+    return json(res, 200, { tree: { sha: 'base-tree' } });
+  }
+  if (p === `${REPO_PATH}/git/trees` && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const body = JSON.parse(raw) as { tree: Array<{ path: string; mode: string; type: string; sha: string }> };
+      for (const item of body.tree) {
+        const content = gitBlobs.get(item.sha);
+        if (content != null) store.set(item.path, { content, sha: item.sha });
+      }
+      json(res, 201, { sha: `tree-${nextSha()}` });
+    });
+    return;
+  }
+  if (p === `${REPO_PATH}/git/commits` && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const body = JSON.parse(raw) as { message: string };
+      const commit = `commit-${commits.length + 1}`;
+      commits.push(`${commit}: ${body.message}`);
+      json(res, 201, { sha: commit });
+    });
+    return;
+  }
+  if (p === `${REPO_PATH}/git/refs/heads/${GITHUB.branch}` && req.method === 'PATCH') {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => json(res, 200, { object: { sha: 'head-sha' } }));
+    return;
   }
 
   if (p.startsWith(CONTENTS)) {
@@ -323,6 +374,37 @@ const nearLimit = new Uint8Array(900 * 1024);
 const okFile = new File([nearLimit], 'near.png', { type: 'image/png' });
 const upNear = await gh.uploadImage(okFile, TOKEN, undefined, '/blog');
 ok('900KB 图片正常放行（不误伤）', upNear.ok, upNear.error);
+
+console.log('\n[6c] 番剧封面上传（Git Data API + 内容指纹文件名）');
+// 测试环境没有 document/canvas，encodeCover 会按设计退化为原文件；这里验证的是
+// 上传通道本身：走 Git Data API、落到 covers/ 子目录、按内容生成唯一文件名。
+const coverBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 0xff]);
+const coverFile = new File([coverBytes], 'Bangumi Cover (1).PNG', { type: 'image/png' });
+const coverBefore = log.length;
+const upCover = await gh.uploadCover(coverFile, TOKEN, undefined, '/blog');
+ok('封面走 Git Data API 上传成功', upCover.ok, upCover.error);
+ok('封面落在 public/images/covers/ 下', (upCover.data?.path ?? '').startsWith(`${GITHUB.imagesDir}/covers/`), upCover.data?.path);
+ok('封面扩展名统一小写且不带空格/括号', /^cover-\d{4}-\d{2}-\d{2}-[0-9a-f]{8}\.png$/.test(upCover.data?.path.split('/').pop() ?? ''), upCover.data?.path);
+ok('返回可访问 URL 且带 base', (upCover.data?.url ?? '').startsWith('/blog/images/covers/cover-'), upCover.data?.url);
+ok(
+  '封面二进制原样进入仓库（未被 UTF-8 改写）',
+  (() => {
+    const stored = store.get(upCover.data!.path)?.content ?? '';
+    return stored.length === coverBytes.length && stored.charCodeAt(0) === 0x89 && stored.charCodeAt(stored.length - 1) === 0xff;
+  })(),
+);
+ok('走 Git Data API 而不是受限的 Contents API', !log.slice(coverBefore).some((line) => line.includes('/contents/')), log.slice(coverBefore).join(' | '));
+
+const coverBytes2 = new Uint8Array([...coverBytes, 0x42]);
+const upCover2 = await gh.uploadCover(new File([coverBytes2], 'same-name.png', { type: 'image/png' }), TOKEN, undefined, '/blog');
+ok('不同内容的同名封面得到不同文件名', upCover2.ok && upCover2.data?.path !== upCover.data?.path, `${upCover.data?.path} vs ${upCover2.data?.path}`);
+const upCover3 = await gh.uploadCover(coverFile, TOKEN, undefined, '/blog');
+ok('相同内容重复上传复用同一内容指纹', upCover3.ok && upCover3.data?.path === upCover.data?.path);
+
+const coverReqBefore = log.length;
+const notImage = await gh.uploadCover(new File(['hello'], 'cover.txt', { type: 'text/plain' }), TOKEN, undefined, '/blog');
+ok('非图片文件被本地拦下（415）', !notImage.ok && notImage.status === 415, `${notImage.status} ${notImage.error}`);
+ok('非图片文件没有发出上传请求', log.length === coverReqBefore, `新增 ${log.length - coverReqBefore} 条`);
 
 console.log('\n[7] 删除');
 // 注意：必须用**当前**的 sha。前面 [4b] 又改过这个文件，早先拿到的 sha 已经失效——

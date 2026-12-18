@@ -10,7 +10,7 @@ import { getCollection } from 'astro:content';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import PostCard from '../components/PostCard.astro';
 import { SITE } from '../consts';
-import { loadShelf } from '../lib/shelf';
+import { loadShelf, resolveMediaUrl } from '../lib/shelf';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
@@ -20,10 +20,11 @@ const all = (await getCollection('posts', ({ data }) => import.meta.env.PROD ? !
 const total = all.length;
 const tagsTop = [...new Set(all.flatMap((p) => p.data.tags))].slice(0, 6);
 
-// 「关于我」的收藏清单（番剧 + 音乐）。数据在 public/shelf.json，构建期读入，
+// 「关于我」的收藏清单（番剧 + 网易云歌单）。数据在 public/shelf.json，构建期读入，
 // 所以列表是静态 HTML。清单为空时整段不渲染。
 const shelf = loadShelf();
-const hasShelf = shelf.anime.length > 0 || shelf.music.length > 0;
+const playlistId = shelf.neteasePlaylistId;
+const hasShelf = shelf.anime.length > 0 || Boolean(playlistId);
 ---
 
 <BaseLayout compact>
@@ -135,57 +136,55 @@ const hasShelf = shelf.anime.length > 0 || shelf.music.length > 0;
             <p class="shelf-count mono">{String(shelf.anime.length).padStart(2, '0')} 部</p>
           </div>
           <ul class="shelf-grid" data-group>
-            {shelf.anime.map((a) => (
-              <li class="shelf-card">
-                <div class="shelf-cover" data-img-reveal>
-                  {a.cover ? (
-                    <img src={a.cover} alt="" loading="lazy" decoding="async" />
-                  ) : (
+            {shelf.anime.map((a) => {
+              const cover = resolveMediaUrl(a.cover, base);
+              return (
+                <li class="shelf-card">
+                  <div class="shelf-cover" data-img-reveal>
                     <span class="shelf-cover-fallback" aria-hidden="true">
                       {a.title.slice(0, 1)}
                     </span>
+                    {cover && (
+                      <img
+                        src={cover}
+                        alt={`${a.title} 的封面`}
+                        loading="lazy"
+                        decoding="async"
+                        data-cover-img
+                      />
+                    )}
+                  </div>
+                  <p class="shelf-item-title">{a.title}</p>
+                  {a.sub && <p class="shelf-item-sub mono">{a.sub}</p>}
+                  {a.stars && (
+                    <p class="shelf-stars" aria-label={`${a.stars} 分`}>
+                      {'★'.repeat(a.stars)}
+                      <span class="shelf-stars-off">{'★'.repeat(5 - a.stars)}</span>
+                    </p>
                   )}
-                </div>
-                <p class="shelf-item-title">{a.title}</p>
-                {a.sub && <p class="shelf-item-sub mono">{a.sub}</p>}
-                {a.stars && (
-                  <p class="shelf-stars" aria-label={`${a.stars} 分`}>
-                    {'★'.repeat(a.stars)}
-                    <span class="shelf-stars-off">{'★'.repeat(5 - a.stars)}</span>
-                  </p>
-                )}
-                {a.note && <p class="shelf-item-note">{a.note}</p>}
-              </li>
-            ))}
+                  {a.note && <p class="shelf-item-note">{a.note}</p>}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
 
-      {shelf.music.length > 0 && (
+      {playlistId && (
         <div class="shelf-group">
           <div class="shelf-group-head" data-rule data-reveal>
-            <h3 class="shelf-group-title">{shelf.musicTitle}</h3>
+            <h3 class="shelf-group-title">{shelf.musicTitle || '我喜欢的音乐'}</h3>
             {shelf.musicNote && <p class="shelf-note mono">{shelf.musicNote}</p>}
-            <p class="shelf-count mono">{String(shelf.music.length).padStart(2, '0')} 首</p>
+            <p class="shelf-count mono">网易云 · 01 张歌单</p>
           </div>
-          <ul class="shelf-grid is-music" data-group>
-            {shelf.music.map((m) => (
-              <li class="shelf-card">
-                <div class="shelf-cover" data-img-reveal>
-                  {m.cover ? (
-                    <img src={m.cover} alt="" loading="lazy" decoding="async" />
-                  ) : (
-                    <span class="shelf-cover-fallback" aria-hidden="true">
-                      ♪
-                    </span>
-                  )}
-                </div>
-                <p class="shelf-item-title">{m.title}</p>
-                {m.artist && <p class="shelf-item-sub mono">{m.artist}</p>}
-              </li>
-            ))}
-          </ul>
-          <p class="shelf-foot mono">右下角的播放器可以听 ↑</p>
+          <div class="shelf-music-card" data-reveal>
+            <span class="shelf-music-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <div>
+              <p class="shelf-music-lead">这一页只播放一张网易云公开歌单，也就是我喜欢的歌。</p>
+              <p class="shelf-music-hint">点右下角的「{shelf.musicTitle || '我喜欢的音乐'}」，展开网易云官方播放器。</p>
+            </div>
+          </div>
+          <p class="shelf-foot mono">官方外链 · 不自动播放 · 不用站主账号登录访客浏览器</p>
         </div>
       )}
     </section>
@@ -194,9 +193,32 @@ const hasShelf = shelf.anime.length > 0 || shelf.music.length > 0;
 
 <script>
   import { initProbe } from '../scripts/probe';
+
+  /**
+   * 封面加载失败兜底：加载成功后 img 盖住底下的首字；error 时折叠 img，
+   * 露出首字占位。这样图床撤图、外链防盗链或本地路径写错时不会出现破图。
+   */
+  const bindCoverFallbacks = () => {
+    document.querySelectorAll<HTMLImageElement>('[data-cover-img]').forEach((img) => {
+      if (img.dataset.coverBound === '1') return;
+      img.dataset.coverBound = '1';
+      const fail = () => img.classList.add('is-broken');
+      const ok = () => img.classList.remove('is-broken');
+      img.addEventListener('error', fail);
+      img.addEventListener('load', ok);
+      if (img.complete) {
+        if (img.naturalWidth === 0) fail();
+        else ok();
+      }
+    });
+  };
+
   // 换页后首页可能被重新挂载，所以和动效引擎一样在 astro:page-load 时再跑一次；
-  // initProbe 用 dataset 做了幂等保护，重复调用安全。
-  const boot = () => initProbe(document);
+  // 两个函数都用 dataset 做了幂等保护，重复调用安全。
+  const boot = () => {
+    initProbe(document);
+    bindCoverFallbacks();
+  };
   boot();
   document.addEventListener('astro:page-load', boot);
 </script>
@@ -484,14 +506,11 @@ const hasShelf = shelf.anime.length > 0 || shelf.music.length > 0;
     margin: 0;
     padding: 0;
   }
-  .shelf-grid.is-music {
-    grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
-  }
-
   .shelf-card {
     min-width: 0;
   }
   .shelf-cover {
+    position: relative;
     aspect-ratio: 2 / 3;
     overflow: hidden;
     border: 1px solid var(--line);
@@ -499,12 +518,21 @@ const hasShelf = shelf.anime.length > 0 || shelf.music.length > 0;
     margin-bottom: 0.6rem;
   }
   .shelf-cover img {
+    position: relative;
+    z-index: 1;
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
   }
+  /* 加载失败时折叠 img，露出底下的首字占位；不会出现浏览器破图图标。 */
+  .shelf-cover img.is-broken {
+    display: none;
+  }
   .shelf-cover-fallback {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
     display: grid;
     place-items: center;
     width: 100%;
@@ -544,5 +572,45 @@ const hasShelf = shelf.anime.length > 0 || shelf.music.length > 0;
     margin: clamp(1.5rem, 4vw, 2rem) 0 0;
     color: var(--ink-3);
     font-size: 0.68rem;
+  }
+
+  .shelf-music-card {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    max-width: 42rem;
+    padding: 1rem 1.1rem;
+    border: 1px solid var(--line-2);
+    background: var(--bg-soft);
+  }
+  .shelf-music-mark {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(2, 8px);
+    gap: 4px;
+    width: 20px;
+    height: 20px;
+  }
+  .shelf-music-mark i {
+    display: block;
+    width: 8px;
+    height: 8px;
+    background: var(--accent);
+  }
+  .shelf-music-mark i:nth-child(2),
+  .shelf-music-mark i:nth-child(3) {
+    opacity: 0.35;
+  }
+  .shelf-music-lead {
+    margin: 0;
+    color: var(--ink);
+    font-size: 0.9rem;
+    line-height: 1.65;
+  }
+  .shelf-music-hint {
+    margin: 0.2rem 0 0;
+    color: var(--ink-3);
+    font-size: 0.74rem;
+    line-height: 1.6;
   }
 </style>

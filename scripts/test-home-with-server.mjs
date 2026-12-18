@@ -1,9 +1,8 @@
 /**
- * 起静态服务器 → 跑首页功能测试（两遍：自动播放被拦 / 允许）→ 关服务器。
+ * 起静态服务器 → 跑首页/收藏栏/网易云歌单播放器功能测试 → 关服务器。
  *
- * 为什么跑两遍：自动播放的两种结局是**两条不同的代码路径**，
- * 只测一种就有一半没覆盖。默认那次模拟真实访客（会被拦），
- * 第二次加 Chrome flag 放开策略，验证"能播时确实播"。
+ * 测试读取 dist/ 的真实构建产物；未绑定网易云歌单 ID 时验证"不渲染空播放器"，
+ * 绑定 ID 时验证官方 iframe 的懒加载与展开/收起状态。
  *
  *   node scripts/test-home-with-server.mjs
  */
@@ -36,12 +35,11 @@ async function waitUp() {
   return false;
 }
 
-const runOnce = (env) =>
+const runOnce = () =>
   new Promise((resolve) => {
     const child = spawn(process.execPath, [join(HERE, 'test-home.mjs'), BASE], {
       cwd: ROOT,
       stdio: 'inherit',
-      env: { ...process.env, ...env },
     });
     child.on('close', (c) => resolve(c ?? 1));
   });
@@ -51,13 +49,7 @@ try {
     console.error(`本地服务器未就绪（${BASE}），先跑 npm run build`);
     process.exitCode = 2;
   } else {
-    console.log('\n──── 第一遍：模拟真实访客（自动播放会被浏览器拦截）────');
-    const a = await runOnce({});
-    console.log(`\n[pass1 exit=${a}]`);
-    console.log('\n──── 第二遍：放开自动播放策略（验证能播时确实播）────');
-    const b = await runOnce({ AUTOPLAY_OK: '1' });
-    console.log(`\n[pass2 exit=${b}]`);
-    process.exitCode = a === 0 && b === 0 ? 0 : 1;
+    process.exitCode = await runOnce();
   }
 } finally {
   server.kill();

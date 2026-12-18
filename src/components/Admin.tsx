@@ -24,8 +24,9 @@ import {
   listDir,
   listImages,
   readFile,
-  uploadAudio,
+  uploadCover,
   uploadImage,
+  importCoverFromUrl,
   verifyToken,
   writeFile,
   type TreeEntry,
@@ -33,10 +34,11 @@ import {
 import {
   EMPTY_SHELF,
   SHELF_PATH,
+  normalizeNeteasePlaylistId,
   normalizeShelf,
+  resolveMediaUrl,
   type Shelf,
   type ShelfItem,
-  type Track,
 } from '@/lib/shelf';
 
 type View = 'list' | 'editor' | 'views' | 'shelf';
@@ -570,15 +572,22 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
   /** 提交：唯一会写仓库的地方。只有一次在途请求，所以不存在 sha 竞争 */
   const publish = async () => {
     if (!dirty) return;
+    // 歌单链接在保存时统一提取成数字 ID；提取不到就直接拦住，避免把无效地址发布出去。
+    const rawPlaylist = draft.neteasePlaylistId.trim();
+    const playlistId = normalizeNeteasePlaylistId(rawPlaylist);
+    if (rawPlaylist && !playlistId) {
+      return onToast('err', '没有识别到网易云歌单 ID，请粘贴歌单链接或纯数字 ID。');
+    }
+    const next = { ...draft, neteasePlaylistId: playlistId };
     setBusy('保存中…');
-    let r = await writeFile(SHELF_PATH, bodyOf(draft), 'shelf: 更新清单', token, shaRef.current);
+    let r = await writeFile(SHELF_PATH, bodyOf(next), 'shelf: 更新清单', token, shaRef.current);
 
     // 409＝手里的 sha 过期（比如上次在 GitHub 网页上改过）。重取一次再写。
     if (!r.ok && r.status === 409) {
       const fresh = await readFile(SHELF_PATH, token);
       if (fresh.ok && fresh.data?.sha) {
         shaRef.current = fresh.data.sha;
-        r = await writeFile(SHELF_PATH, bodyOf(draft), 'shelf: 更新清单', token, fresh.data.sha);
+        r = await writeFile(SHELF_PATH, bodyOf(next), 'shelf: 更新清单', token, fresh.data.sha);
       }
     }
 
@@ -591,7 +600,8 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
     if (after.ok && after.data?.sha) shaRef.current = after.data.sha;
     setBusy(null);
     allowLeaveRef.current = true;
-    setBaseline(draft);
+    setDraft(next);
+    setBaseline(next);
     onToast('ok', '已发布，站点约 1 分钟后更新');
   };
 
@@ -606,47 +616,40 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
    * 但把地址填回表单后仍需按保存才会写进清单——这样"发布"这个动作只有一个。
    */
   const onUploadCover = async (i: number, file: File) => {
-    setBusy('上传封面…');
-    const r = await uploadImage(file, token, undefined, import.meta.env.BASE_URL);
+    setBusy('压缩并上传封面…');
+    const r = await uploadCover(file, token, (p) => setBusy(`上传封面… ${p}%`), import.meta.env.BASE_URL);
     setBusy(null);
     if (!r.ok || !r.data) return onToast('err', `封面上传失败：${r.error}`);
     setDraft((d) => ({ ...d, anime: d.anime.map((a, j) => (j === i ? { ...a, cover: r.data!.url } : a)) }));
-    onToast('ok', '封面已上传，记得按「保存并发布」写进清单');
+    onToast('ok', '封面已上传并填入新地址，记得按「保存并发布」写进清单');
   };
 
-  const onUploadAudio = async (i: number, file: File) => {
-    setBusy('上传音频…');
-    const r = await uploadAudio(file, token, (p) => setBusy(`上传音频… ${p}%`), import.meta.env.BASE_URL);
+  /** 把当前行的外链封面（如 Bangumi 图床）读取并转存进仓库，避免外链日后失效。 */
+  const onImportCover = async (i: number, url: string) => {
+    if (!url.trim()) return onToast('err', '先把 Bangumi 封面链接填进「封面 URL」再点转存。');
+    setBusy('读取远程封面…');
+    const r = await importCoverFromUrl(url, token, (p) => setBusy(`转存封面… ${p}%`), import.meta.env.BASE_URL);
     setBusy(null);
-    if (!r.ok || !r.data) return onToast('err', `音频上传失败：${r.error}`);
-    setDraft((d) => ({
-      ...d,
-      music: d.music.map((t, j) =>
-        j === i
-          ? { ...t, src: r.data!.url, title: t.title === '新歌' ? file.name.replace(/\.[^.]+$/, '') : t.title }
-          : t,
-      ),
-    }));
-    onToast('ok', '音频已上传，记得按「保存并发布」写进清单');
+    if (!r.ok || !r.data) return onToast('err', `转存失败：${r.error}`);
+    setDraft((d) => ({ ...d, anime: d.anime.map((a, j) => (j === i ? { ...a, cover: r.data!.url } : a)) }));
+    onToast('ok', '封面已转存进仓库，记得按「保存并发布」');
   };
 
-  const setText = (patch: Partial<Pick<Shelf, 'animeTitle' | 'animeNote' | 'musicTitle' | 'musicNote'>>) =>
-    setDraft((d) => ({ ...d, ...patch }));
+  const setText = (
+    patch: Partial<Pick<Shelf, 'animeTitle' | 'animeNote' | 'musicTitle' | 'musicNote' | 'neteasePlaylistId'>>,
+  ) => setDraft((d) => ({ ...d, ...patch }));
   const patchAnime = (i: number, patch: Partial<ShelfItem>) =>
     setDraft((d) => ({ ...d, anime: d.anime.map((a, j) => (j === i ? { ...a, ...patch } : a)) }));
-  const patchTrack = (i: number, patch: Partial<Track>) =>
-    setDraft((d) => ({ ...d, music: d.music.map((t, j) => (j === i ? { ...t, ...patch } : t)) }));
   const addAnime = () => setDraft((d) => ({ ...d, anime: [...d.anime, { title: '新番剧', stars: 4 }] }));
-  const addTrack = () => setDraft((d) => ({ ...d, music: [...d.music, { title: '新歌', src: '' }] }));
 
   if (loading) return <p className="none">读取收藏清单…</p>;
 
   return (
     <section className="shelfpanel">
       <p className="mono shelfpanel-hint">
-        清单放在仓库的 <code>{SHELF_PATH}</code>。**这里改什么都只留在本地**，
-        按下面的「保存并发布」才提交（一次提交，约 1 分钟后站点更新）。
-        番剧封面可以填外链（Bangumi / AniList 的图），也可以点「换封面」上传。
+        清单放在仓库的 <code>{SHELF_PATH}</code>。这里改什么都只留在本地，按下面的「保存并发布」才提交（一次提交，约 1 分钟后站点更新）。
+        番剧封面可以粘贴 Bangumi / AniList 外链后点「转存网址」，或直接点「换封面」上传本地图片。
+        上传会自动压缩成适合网页的尺寸，并用带内容指纹的新文件名写入 <code>public/images/covers/</code>，不会覆盖旧图或命中旧缓存。
       </p>
 
       {/* ── 番剧 ── */}
@@ -671,12 +674,12 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
         {draft.anime.map((a, i) => (
           <div className="shelfrow" key={`a${i}`}>
             <div className="shelfrow-cover">
-              {a.cover ? <img src={a.cover} alt="" /> : <span className="mono">无图</span>}
+              <CoverThumb src={a.cover} />
             </div>
             <div className="shelfrow-fields">
               <input value={a.title} placeholder="标题" onChange={(e) => patchAnime(i, { title: e.target.value })} />
               <input value={a.sub ?? ''} placeholder="年份 / 补充" onChange={(e) => patchAnime(i, { sub: e.target.value })} />
-              <input value={a.cover ?? ''} placeholder="封面 URL（可外链）" onChange={(e) => patchAnime(i, { cover: e.target.value })} />
+              <input value={a.cover ?? ''} placeholder="封面 URL（Bangumi / AniList，或已转存的站内地址）" onChange={(e) => patchAnime(i, { cover: e.target.value })} />
               <input value={a.note ?? ''} placeholder="短评（可留空）" onChange={(e) => patchAnime(i, { note: e.target.value })} />
             </div>
             <div className="shelfrow-side">
@@ -690,6 +693,9 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
                 换封面
                 <input type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onUploadCover(i, f); e.target.value = ''; }} />
               </label>
+              <button className="ghost" type="button" disabled={!a.cover || !!busy} onClick={() => void onImportCover(i, a.cover ?? '')}>
+                转存网址
+              </button>
               <button className="ghost danger" onClick={() => setDraft((d) => ({ ...d, anime: d.anime.filter((_, j) => j !== i) }))}>
                 删除
               </button>
@@ -698,7 +704,7 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
         ))}
       </div>
 
-      {/* ── 音乐 ── */}
+      {/* ── 音乐：只嵌网易云官方公开歌单 ── */}
       <div className="shelfpanel-group">
         <div className="shelfpanel-head">
           <input
@@ -712,38 +718,43 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
             value={draft.musicNote}
             onChange={(e) => setText({ musicNote: e.target.value })}
           />
-          <button className="ghost" onClick={addTrack}>
-            ＋ 加一首
-          </button>
         </div>
 
         <p className="mono shelfpanel-warn">
-          音频走 Git Data API 上传，单文件上限 24 MB。请只放你有权公开的音乐 ——
-          仓库是公开的，上传等于公开发布。
+          播放器只嵌入网易云官方公开歌单，不再接受本地音频或任意歌曲上传。
+          网易云的「我喜欢的音乐」是登录保护歌单，访客无法匿名播放；请在同一个网易云账号下新建一个公开歌单
+          （例如「我喜欢的音乐 · 博客」），把喜欢的歌全部加进去，再填下面这个歌单的链接或 ID。
+          想要持续同步时，记得改完「我喜欢的音乐」后也把新增歌曲加到这个公开歌单。
         </p>
 
-        {draft.music.map((t, i) => (
-          <div className="shelfrow" key={`m${i}`}>
-            <div className="shelfrow-cover">
-              {t.cover ? <img src={t.cover} alt="" /> : <span className="mono">♪</span>}
-            </div>
-            <div className="shelfrow-fields">
-              <input value={t.title} placeholder="曲名" onChange={(e) => patchTrack(i, { title: e.target.value })} />
-              <input value={t.artist ?? ''} placeholder="艺术家" onChange={(e) => patchTrack(i, { artist: e.target.value })} />
-              <input value={t.src} placeholder="音频地址（可外链，或点右边上传）" onChange={(e) => patchTrack(i, { src: e.target.value })} />
-              <input value={t.cover ?? ''} placeholder="封面 URL（可留空）" onChange={(e) => patchTrack(i, { cover: e.target.value })} />
-            </div>
-            <div className="shelfrow-side">
-              <label className="ghost filebtn">
-                上传音频
-                <input type="file" accept="audio/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onUploadAudio(i, f); e.target.value = ''; }} />
-              </label>
-              <button className="ghost danger" onClick={() => setDraft((d) => ({ ...d, music: d.music.filter((_, j) => j !== i) }))}>
-                删除
-              </button>
-            </div>
-          </div>
-        ))}
+        <label className="music-id-field">
+          <span className="mono">网易云歌单 ID 或链接</span>
+          <input
+            className="music-id-input"
+            value={draft.neteasePlaylistId}
+            placeholder="https://music.163.com/#/playlist?id=3778678"
+            onChange={(e) => setText({ neteasePlaylistId: e.target.value })}
+            spellCheck={false}
+          />
+        </label>
+        {(() => {
+          const id = normalizeNeteasePlaylistId(draft.neteasePlaylistId);
+          if (id) {
+            return (
+              <p className="mono shelfpanel-status">
+                已识别歌单 ID：{id} · 首页和右下角只播放这个歌单。
+                <a href={`https://music.163.com/#/playlist?id=${id}`} target="_blank" rel="noopener noreferrer">
+                  在网易云打开 ↗
+                </a>
+              </p>
+            );
+          }
+          return draft.neteasePlaylistId.trim() ? (
+            <p className="mono shelfpanel-status is-err">没有识别到歌单 ID，请粘贴包含 id= 数字的歌单链接。</p>
+          ) : (
+            <p className="mono shelfpanel-status">未绑定歌单时，首页不显示音乐分组，右下角也不显示播放器。</p>
+          );
+        })()}
       </div>
 
       {/* 保存条：挪到内容之后、并吸底，改完直接就能按到 */}
@@ -831,6 +842,20 @@ function ViewsPanel({ posts, token }: { posts: TreeEntry[]; token: string }) {
 }
 
 /* ── 样式（面板是独立的"工作台"，比博客正文更冷、更工具化）────────────────── */
+
+/** 收藏行封面缩略图：地址失效时明确显示"加载失败"，而不是浏览器破图图标。 */
+function CoverThumb({ src }: { src?: string }) {
+  const [failed, setFailed] = useState(false);
+  const url = resolveMediaUrl(src, import.meta.env.BASE_URL);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+
+  if (!url) return <span className="mono cover-fail">无图</span>;
+  if (failed) return <span className="mono cover-fail">加载失败</span>;
+  return <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+}
 
 function AdminStyles() {
   return (
@@ -970,7 +995,18 @@ function AdminStyles() {
                         display: grid; place-items: center; background: var(--line);
                         color: var(--ink-3); font-size: .6rem; }
       .shelfrow-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .cover-fail { text-transform: none; letter-spacing: 0; font-size: .58rem; text-align: center; padding: .1rem; }
       .shelfrow-fields { display: grid; gap: .35rem; min-width: 0; }
+      .music-id-field { display: grid; gap: .45rem; }
+      .music-id-field > span { font-size: .68rem; }
+      .music-id-input { font-family: var(--mono); font-size: .78rem; width: 100%;
+                        background: var(--bg-soft); border: 1px solid var(--line-2); color: var(--ink);
+                        padding: .7rem .8rem; }
+      .music-id-input:focus { outline: none; border-color: var(--accent); }
+      .shelfpanel-status { color: var(--ink-3); text-transform: none; letter-spacing: .02em;
+                           font-size: .7rem; line-height: 1.7; margin: 0; }
+      .shelfpanel-status a { color: var(--accent); border-bottom: 1px solid var(--accent); }
+      .shelfpanel-status.is-err { color: #ff8f7a; }
       .shelfrow-side { display: flex; flex-direction: column; gap: .3rem; align-items: stretch; }
       .shelfrow-side select { font-family: var(--mono); font-size: .7rem; background: var(--bg);
                               color: var(--ink); border: 1px solid var(--line-2); padding: .3rem; }

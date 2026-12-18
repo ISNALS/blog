@@ -17,14 +17,7 @@
       "note": "伪娘，伪百合，真的算是我的启蒙番了-.-"
     }
   ],
-  "musicTitle": "歌曲",
-  "musicNote": "",
-  "music": [
-    {
-      "title": "数星星",
-      "artist": "StrawberryPapa",
-      "src": "/blog/audio/strawberrypapa-数星星.mp3",
-      "cover": ""
-    }
-  ]
+  "musicTitle": "我喜欢的音乐",
+  "musicNote": "网易云公开歌单 · 只播放这一张",
+  "neteasePlaylistId": ""
 }
