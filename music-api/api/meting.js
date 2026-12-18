@@ -20,6 +20,8 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || DEFAULT_ALLOWED_ORIGINS)
   .map((s) => s.trim())
   .filter(Boolean);
 const NETEASE_API = 'https://interface3.music.163.com';
+// 取链接口走 weapi POST；实测 interface.music.163.com 比 interface3 稳定。
+const NETEASE_SONG_API = 'https://interface.music.163.com';
 const NETEASE_FALLBACK_HOSTS = [
   NETEASE_API,
   'https://interface.music.163.com',
@@ -203,16 +205,21 @@ function formatTracks(songs, base) {
 async function handleUrl(id, cookie, res) {
   // 经典 weapi 取链。会员 Cookie 在这里进入请求；不完整试听不返回给播放器，
   // 避免会员失效时只悄悄播 30/45 秒却看起来像播放器坏了。
+  // 总预算压到约 8 秒，给 Netlify 免费函数默认 10 秒超时留余量。
+  const startedAt = Date.now();
   const attempts = [
-    () => ncm.song_url({ id, br: 320000, cookie, domain: NETEASE_API, timeout: 8_000 }),
-    () => ncm.song_url_v1({ id, level: 'exhigh', cookie, domain: NETEASE_API, timeout: 8_000 }),
+    // weapi 经典通道：实测 interface.music.163.com 最稳。
+    () => ncm.song_url({ id, br: 320000, cookie, domain: NETEASE_SONG_API, timeout: 6_000 }),
+    // 新版通道作为快速失败后的补充；剩余时间不够就不发。
+    () => ncm.song_url_v1({ id, level: 'exhigh', cookie, domain: NETEASE_SONG_API, timeout: 5_000 }),
   ];
 
   let full = '';
   let trial = '';
   for (const attempt of attempts) {
+    if (Date.now() - startedAt > 5_000) break;
     try {
-      const result = await withTimeout(attempt(), 9_000, 'song_url');
+      const result = await withTimeout(attempt(), 6_500, 'song_url');
       const item = result && result.body && result.body.data && result.body.data[0];
       if (!item || !item.url) continue;
       if (!item.freeTrialInfo) {

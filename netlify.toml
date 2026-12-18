@@ -1,0 +1,13 @@
+[build]
+base = "music-api"
+command = ""
+publish = "public"
+functions = "netlify/functions"
+
+[build.environment]
+NODE_VERSION = "22"
+
+[[redirects]]
+from = "/api/meting"
+to = "/.netlify/functions/meting"
+status = 200

@@ -38,7 +38,31 @@ GET /api/meting/health   （server.cjs 是 /health）
 
 只允许 `server=netease`，只接受数字 ID；不提供搜索、写歌单、上传等接口。
 
-## 部署到 Vercel（推荐）
+## 部署到 Netlify（Vercel 登录受限时用这个）
+
+仓库已经带好 `music-api/netlify/functions/meting.js` 和 `music-api/netlify.toml`，业务代码与 `api/meting.js` 共用。
+
+1. 打开 [app.netlify.com](https://app.netlify.com)，用 **GitHub** 登录。
+2. **Add new site → Import an existing project → GitHub**，选择 `ISNALS/blog`。
+3. 仓库根目录的 `netlify.toml` 已经写好 `base = "music-api"`、`publish = "public"`、`functions = "netlify/functions"`，**构建设置保持默认即可**（如果界面仍显示可编辑的 Base directory，可留空或填 `music-api`）。
+4. **Environment variables** 添加：
+   - `NETEASE_COOKIE`：完整 Cookie（必须含 `MUSIC_U`）。
+   - `ALLOWED_ORIGINS`：`https://isnals.github.io`。
+5. 点 Deploy。部署完成后站点地址形如 `https://<随机名字>.netlify.app`。
+6. 验证歌单接口：
+
+   `https://<随机名字>.netlify.app/api/meting?server=netease&type=playlist&id=17890836906`
+
+   返回 46 首的 JSON 数组即成功。
+7. 博客后台 `/admin` → **收藏** → **Meting API 地址** 填：
+
+   `https://<随机名字>.netlify.app/api/meting`
+
+   保存并发布，等约 1 分钟 GitHub Pages 重建。
+
+> Netlify 免费同步函数默认超时约 10 秒；歌单接口已有缓存，第一次冷启动可能慢一点。若某次超时，重开播放器面板会重试请求。`netlify/functions/meting.js` 只做一层 event → req/res 适配，不重复实现业务逻辑。
+
+## 部署到 Vercel（备选）
 
 1. 打开 [vercel.com/new](https://vercel.com/new)，导入 GitHub 仓库 `ISNALS/blog`。
 2. **Root Directory 选 `music-api`**，Framework Preset 选 `Other`，Node.js 版本选 `22.x`。
@@ -53,7 +77,7 @@ GET /api/meting/health   （server.cjs 是 /health）
 
 > Vercel 上只保留 API；Cookie 管理用环境变量，不提供网页后台。改 Cookie 后在 Vercel 项目 Settings → Environment Variables 更新并 Redeploy 即可。
 
-## 部署到 VPS / Docker
+## 部署到 VPS / Docker（不依赖 Netlify/Vercel）
 
 ### Docker
 
