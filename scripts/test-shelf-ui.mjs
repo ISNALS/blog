@@ -66,6 +66,18 @@ const api = createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return json(res, 401, { message: 'Bad credentials' });
     if (p === '/user') return json(res, 200, { login: 'tester' });
     if (/^\/repos\/[^/]+\/[^/]+$/.test(p)) return json(res, 200, { permissions: { push: true } });
+    if (/^\/repos\/[^/]+\/[^/]+\/git\/trees\/main$/.test(p)) {
+      return json(res, 200, {
+        tree: [
+          {
+            path: 'src/content/posts/2026-10-04-测试文章.md',
+            name: '2026-10-04-测试文章.md',
+            type: 'blob',
+            sha: 'post-1',
+          },
+        ],
+      });
+    }
 
     const CONT = /^\/repos\/[^/]+\/[^/]+\/contents\//;
     if (!CONT.test(p)) return json(res, 404, { message: 'mock 未实现 ' + p });
@@ -191,6 +203,12 @@ try {
 
   await rpc(ws, 'Page.navigate', { url: `${BASE}/admin/` });
   await sleep(2500);
+
+  // 文章列表不能用全站 data-group 入场隐藏：React 取回文章后新插入的行没有 is-in，
+  // 会一直 opacity:0。这里直接断言列表行存在且实际可见。
+  ok('文章列表行已渲染', await ev(ws, `!!document.querySelector('.list .row')`));
+  const rowVisibility = await ev(ws, `(() => { const el=document.querySelector('.list .row'); if(!el) return -1; const s=getComputedStyle(el); return { opacity: Number(s.opacity), visibility: s.visibility }; })()`);
+  ok('文章列表行实际可见（未被入场动效隐藏）', rowVisibility !== -1 && rowVisibility.opacity > 0.9 && rowVisibility.visibility !== 'hidden', JSON.stringify(rowVisibility));
 
   // 诊断信息：这两条能区分"令牌没写进去"和"校验请求没成功"
   const tokenSeen = await ev(ws, `localStorage.getItem('blog:gh-token')`);

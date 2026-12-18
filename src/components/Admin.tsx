@@ -515,7 +515,7 @@ export default function Admin() {
       {view === 'shelf' && <ShelfPanel token={token} onToast={say} openCoverSearch={openCoverSearch} />}
 
       {view === 'list' && (
-        <section className="list" data-group>
+        <section className="list">
           {posts.length === 0 && (
             <p className="none">
               仓库里还没有文章。点右上「＋ 新文章」发布第一篇。
