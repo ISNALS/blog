@@ -1291,7 +1291,7 @@ function CoverSearchDialog({
                 onClick={() => void pick(result)}
                 title={`使用《${result.title}》封面`}
               >
-                <img src={coverThumbUrl(result)} alt={`${result.title} 封面`} loading="lazy" />
+                <img src={coverThumbUrl(result)} alt={`${result.title} 封面`} />
                 <span className="cover-result-title">{result.title}</span>
                 <span className="mono cover-result-meta">
                   {[result.year, result.subtitle].filter(Boolean).join(' · ') || '—'}
