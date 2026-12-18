@@ -10,3 +10,13 @@ NODE_VERSION = "22"
 from = "/api/meting"
 to = "/.netlify/functions/meting"
 status = 200
+
+[[redirects]]
+from = "/api/covers"
+to = "/.netlify/functions/covers"
+status = 200
+
+[[redirects]]
+from = "/api/cover-image"
+to = "/.netlify/functions/cover-image"
+status = 200

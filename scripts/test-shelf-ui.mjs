@@ -279,6 +279,30 @@ try {
   ok('丢弃后字段值被还原', (await ev(ws, `document.querySelector('.shelfpanel-head .titleinput').value`)) === '我看过的番');
   ok('丢弃没有产生写入', puts - putsBefore === 1, `PUT ${puts - putsBefore} 次`);
 
+  console.log('\n[5] 新版文章编辑器');
+  await ev(ws, `[...document.querySelectorAll('.bar button')].find(b => b.textContent.includes('新文章')).click()`);
+  for (let i = 0; i < 20; i += 1) {
+    if (await ev(ws, `!!document.querySelector('#editor-card')`)) break;
+    await sleep(150);
+  }
+  ok('新文章编辑器打开', await ev(ws, `!!document.querySelector('#editor-card')`));
+  ok('Markdown 工具栏已渲染', (await ev(ws, `document.querySelectorAll('.md-toolbar button').length`)) >= 8);
+  ok('导入 .md 入口存在', await ev(ws, `!!document.querySelector('input[type=file][accept*=".md"]')`));
+  const beforeBody = await ev(ws, `document.querySelector('#editor-card textarea').value`);
+  await ev(ws, `[...document.querySelectorAll('.md-toolbar button')].find(b => b.textContent.trim() === 'B').click()`);
+  await sleep(200);
+  const afterBody = await ev(ws, `document.querySelector('#editor-card textarea').value`);
+  ok('工具栏 B 能插入 Markdown 加粗语法', afterBody.includes('**加粗文字**') && afterBody !== beforeBody);
+  await sleep(1300);
+  ok('编辑器自动保存本机草稿', await ev(ws, `!!localStorage.getItem('blog:editor-draft')`));
+  await ev(ws, `[...document.querySelectorAll('.cover-row button')].find(b => b.textContent.includes('搜封面')).click()`);
+  await sleep(400);
+  ok('文章封面搜索弹窗打开', await ev(ws, `!!document.querySelector('.cover-dialog')`));
+  ok('弹窗带搜索输入框', await ev(ws, `!!document.querySelector('.cover-search-row input')`));
+  await ev(ws, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`);
+  await sleep(250);
+  ok('Esc 关闭封面搜索弹窗', await ev(ws, `!document.querySelector('.cover-dialog')`));
+
   ws.close();
 } finally {
   chrome.kill();
@@ -297,4 +321,4 @@ if (fails.length > 0) {
   console.log('失败项：\n  - ' + fails.join('\n  - '));
   process.exit(1);
 }
-console.log('收藏面板：改多处只提交一次，符合预期');
+console.log('收藏面板与新版文章编辑器工作正常');

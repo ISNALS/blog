@@ -7,10 +7,19 @@
  *  - 因此面板不做草稿自动保存（那是 git 的活）、不做定时发布（那是 Actions 的活）。
  *    少一层状态，就少一类"面板里的数据和仓库不一致"的 bug。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+} from 'react';
 import { animate } from 'motion/mini';
 import { EASE_OUT } from '@/scripts/motion';
 import { GITHUB, COUNTER } from '@/consts';
+import { coverThumbUrl, fetchCoverImageFile, searchCovers, type CoverResult } from '@/lib/covers';
 import {
   EMPTY_FRONTMATTER as EMPTY,
   mdToHtml,
@@ -25,7 +34,6 @@ import {
   listImages,
   readFile,
   uploadCover,
-  uploadImage,
   importCoverFromUrl,
   verifyToken,
   writeFile,
@@ -46,6 +54,20 @@ type View = 'list' | 'editor' | 'views' | 'shelf';
 
 /** 令牌与草稿状态的本地存储键。只存在这台浏览器，不进仓库、不发第三方。 */
 const TOKEN_KEY = 'blog:gh-token';
+const EDITOR_DRAFT_KEY = 'blog:editor-draft';
+
+interface EditorDraft {
+  path?: string;
+  sha?: string;
+  fm: Frontmatter;
+  body: string;
+  savedAt: number;
+}
+
+interface CoverTarget {
+  initialQuery: string;
+  onPicked: (url: string) => void;
+}
 
 /** 编辑器入场的属性表：提成常量，避免内联字面量触发 motion 的 excess property 检查 */
 const EDITOR_IN = { opacity: [0, 1], filter: ['blur(12px)', 'blur(0px)'], y: [16, 0] };
@@ -69,8 +91,18 @@ export default function Admin() {
     body: '',
   });
   const [preview, setPreview] = useState(true);
+  const [dragging, setDragging] = useState(false);
+  const [coverTarget, setCoverTarget] = useState<CoverTarget | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<EditorDraft | null>(null);
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const importMdRef = useRef<HTMLInputElement>(null);
+
+  const openCoverSearch = useCallback((initialQuery: string, onPicked: (url: string) => void) => {
+    setCoverTarget({ initialQuery, onPicked });
+  }, []);
+  const closeCoverSearch = useCallback(() => setCoverTarget(null), []);
 
   const say = useCallback((kind: 'ok' | 'err', text: string) => {
     setToast({ kind, text });
@@ -107,6 +139,64 @@ export default function Admin() {
   useEffect(() => {
     if (who) void refresh();
   }, [who, refresh]);
+
+  // 登录后检查本机是否有上次未提交的编辑器草稿。
+  useEffect(() => {
+    if (!who) return;
+    try {
+      const raw = localStorage.getItem(EDITOR_DRAFT_KEY);
+      if (!raw) return;
+      const draft = JSON.parse(raw) as EditorDraft;
+      if (draft && draft.fm && typeof draft.body === 'string' && (draft.fm.title?.trim() || draft.body.trim())) {
+        setPendingDraft(draft);
+      }
+    } catch {
+      try {
+        localStorage.removeItem(EDITOR_DRAFT_KEY);
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [who]);
+
+  // 编辑器停留时自动把未提交内容存进浏览器本地，防止误关页丢稿；提交成功后清掉。
+  useEffect(() => {
+    if (view !== 'editor' || !who) return;
+    if (!editing.fm.title.trim() && !editing.body.trim()) return;
+    const timer = window.setTimeout(() => {
+      const payload: EditorDraft = { ...editing, savedAt: Date.now() };
+      try {
+        localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify(payload));
+        setDraftSavedAt(payload.savedAt);
+      } catch {
+        /* 隐私模式写不了，忽略 */
+      }
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [editing, view, who]);
+
+  const clearEditorDraft = useCallback(() => {
+    try {
+      localStorage.removeItem(EDITOR_DRAFT_KEY);
+    } catch {
+      /* ignore */
+    }
+    setPendingDraft(null);
+    setDraftSavedAt(null);
+  }, []);
+
+  const restoreDraft = () => {
+    if (!pendingDraft) return;
+    setEditing({
+      path: pendingDraft.path,
+      sha: pendingDraft.sha,
+      fm: { ...EMPTY, ...pendingDraft.fm },
+      body: pendingDraft.body,
+    });
+    setPendingDraft(null);
+    setDraftSavedAt(pendingDraft.savedAt);
+    setView('editor');
+  };
 
   const connect = async () => {
     const tk = tokenInput.trim();
@@ -158,6 +248,23 @@ export default function Admin() {
     setView('editor');
   };
 
+  const onImportMarkdown = async (file: File) => {
+    if (!token) return;
+    setBusy('读取 Markdown…');
+    try {
+      const text = await file.text();
+      const { fm, body } = parsePost(text);
+      setEditing({ fm: { ...EMPTY, ...fm }, body });
+      clearEditorDraft();
+      setView('editor');
+      say('ok', `已载入 ${file.name}，检查后可发布`);
+    } catch (error) {
+      say('err', `读取 ${file.name} 失败：${error instanceof Error ? error.message : '未知错误'}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const save = async () => {
     if (!token) return;
     if (!editing.fm.title.trim()) return say('err', '标题不能为空');
@@ -204,6 +311,7 @@ export default function Admin() {
       (isNew ? '已提交，站点重建中（约 1 分钟）' : '已保存') +
         (recovered ? '（文件指纹已自动更新后重试成功）' : ''),
     );
+    clearEditorDraft();
     setView('list');
     void refresh();
   };
@@ -219,30 +327,83 @@ export default function Admin() {
     void refresh();
   };
 
+  const applyEdit = (
+    transform: (body: string, start: number, end: number) => { body: string; start: number; end: number },
+  ) => {
+    const ta = textareaRef.current;
+    const body = editing.body;
+    const start = ta?.selectionStart ?? body.length;
+    const end = ta?.selectionEnd ?? body.length;
+    const next = transform(body, start, end);
+    setEditing((e) => ({ ...e, body: next.body }));
+    requestAnimationFrame(() => {
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(next.start, next.end);
+    });
+  };
+
+  const insertText = (text: string) => {
+    applyEdit((body, start, end) => ({
+      body: body.slice(0, start) + text + body.slice(end),
+      start: start + text.length,
+      end: start + text.length,
+    }));
+  };
+
+  const wrapSelection = (before: string, after: string, placeholder: string) => {
+    applyEdit((body, start, end) => {
+      const selected = body.slice(start, end) || placeholder;
+      return {
+        body: body.slice(0, start) + before + selected + after + body.slice(end),
+        start: start + before.length,
+        end: start + before.length + selected.length,
+      };
+    });
+  };
+
+  const insertImageUrl = (url: string, alt = '') => insertText(`\n![${alt}](${url})\n`);
+
   const onPickImage = async (file: File) => {
     if (!token) return;
-    setBusy('上传图片…');
-    const r = await uploadImage(file, token, (p) => setBusy(`上传图片… ${p}%`));
+    setBusy('压缩并上传图片…');
+    const r = await uploadCover(file, token, (p) => setBusy(`上传图片… ${p}%`), import.meta.env.BASE_URL);
     setBusy(null);
     if (!r.ok || !r.data) return say('err', `上传失败：${r.error}`);
-    const md = `\n![${file.name}](${r.data.url})\n`;
-    const ta = textareaRef.current;
-    if (ta) {
-      const pos = ta.selectionStart ?? editing.body.length;
-      setEditing((e) => ({ ...e, body: e.body.slice(0, pos) + md + e.body.slice(pos) }));
-    } else {
-      setEditing((e) => ({ ...e, body: e.body + md }));
-    }
+    insertImageUrl(r.data.url, file.name.replace(/\.[^.]+$/, ''));
     say('ok', `图片已上传：${r.data.path}`);
     void refresh();
   };
 
-  const insertImageUrl = (url: string) => {
-    const md = `\n![](${url})\n`;
-    const ta = textareaRef.current;
-    if (!ta) return setEditing((e) => ({ ...e, body: e.body + md }));
-    const pos = ta.selectionStart ?? editing.body.length;
-    setEditing((e) => ({ ...e, body: e.body.slice(0, pos) + md + e.body.slice(pos) }));
+  const onPasteEditor = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
+    if (images.length === 0) return;
+    e.preventDefault();
+    void onPickImage(images[0]);
+  };
+
+  const onDropEditor = (e: DragEvent<HTMLTextAreaElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    const files = Array.from(e.dataTransfer.files);
+    const md = files.find((f) => /\.(md|markdown)$/i.test(f.name));
+    if (md) {
+      void onImportMarkdown(md);
+      return;
+    }
+    const image = files.find((f) => f.type.startsWith('image/'));
+    if (image) void onPickImage(image);
+  };
+
+  const onUploadPostCover = async (file: File) => {
+    if (!token) return;
+    setBusy('压缩并上传封面…');
+    const r = await uploadCover(file, token, (p) => setBusy(`上传封面… ${p}%`), import.meta.env.BASE_URL);
+    setBusy(null);
+    if (!r.ok || !r.data) return say('err', `封面上传失败：${r.error}`);
+    setEditing((s) => ({ ...s, fm: { ...s.fm, cover: r.data!.url } }));
+    say('ok', '封面已上传，保存文章后生效');
+    void refresh();
   };
 
   const previewHtml = useMemo(() => mdToHtml(editing.body), [editing.body]);
@@ -333,7 +494,24 @@ export default function Admin() {
 
       {busy && <div className="busy mono">{busy}</div>}
 
-      {view === 'shelf' && <ShelfPanel token={token} onToast={say} />}
+      {pendingDraft && view !== 'editor' && (
+        <div className="draft-banner mono">
+          <span>
+            本机有未提交草稿：{pendingDraft.fm.title || '无标题'} ·{' '}
+            {new Date(pendingDraft.savedAt).toLocaleString('zh-CN')}
+          </span>
+          <span className="draft-banner-actions">
+            <button className="ghost" onClick={restoreDraft}>
+              继续编辑
+            </button>
+            <button className="ghost" onClick={clearEditorDraft}>
+              丢弃
+            </button>
+          </span>
+        </div>
+      )}
+
+      {view === 'shelf' && <ShelfPanel token={token} onToast={say} openCoverSearch={openCoverSearch} />}
 
       {view === 'list' && (
         <section className="list" data-group>
@@ -415,6 +593,30 @@ export default function Admin() {
                     </option>
                   ))}
                 </select>
+                <label className="ghost filebtn">
+                  上传封面
+                  <input
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void onUploadPostCover(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <button
+                  className="ghost"
+                  type="button"
+                  onClick={() =>
+                    openCoverSearch(editing.fm.title, (url) =>
+                      setEditing((s) => ({ ...s, fm: { ...s.fm, cover: url } })),
+                    )
+                  }
+                >
+                  搜封面
+                </button>
               </div>
             </label>
             <label className="check">
@@ -437,8 +639,27 @@ export default function Admin() {
 
           <div className="body-head">
             <span className="mono">正文 · Markdown</span>
+            {draftSavedAt && (
+              <span className="mono draft-status">
+                本机草稿 {new Date(draftSavedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
             <div className="body-tools">
-              <button className="ghost" onClick={() => fileRef.current?.click()}>
+              <button className="ghost" type="button" onClick={() => importMdRef.current?.click()}>
+                导入 .md
+              </button>
+              <input
+                ref={importMdRef}
+                type="file"
+                accept=".md,.markdown,text/markdown"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void onImportMarkdown(f);
+                  e.target.value = '';
+                }}
+              />
+              <button className="ghost" type="button" onClick={() => fileRef.current?.click()}>
                 插入图片
               </button>
               <input
@@ -452,13 +673,25 @@ export default function Admin() {
                   e.target.value = '';
                 }}
               />
-              <button className="ghost" onClick={() => setPreview((v) => !v)}>
+              <button className="ghost" type="button" onClick={() => setPreview((v) => !v)}>
                 {preview ? '只看编辑' : '显示预览'}
               </button>
-              <button className="primary" onClick={save} disabled={!!busy}>
+              <button className="primary" type="button" onClick={save} disabled={!!busy}>
                 {editing.path ? '保存' : '发布'}
               </button>
             </div>
+          </div>
+
+          <div className="md-toolbar" role="toolbar" aria-label="Markdown 工具栏">
+            <button type="button" onClick={() => wrapSelection('\n## ', '\n', '小标题')}>H2</button>
+            <button type="button" onClick={() => wrapSelection('**', '**', '加粗文字')}>B</button>
+            <button type="button" onClick={() => wrapSelection('*', '*', '斜体文字')}>I</button>
+            <button type="button" onClick={() => wrapSelection('\n> ', '\n', '引用')}>引用</button>
+            <button type="button" onClick={() => wrapSelection('`', '`', '代码')}>代码</button>
+            <button type="button" onClick={() => wrapSelection('\n```\n', '\n```\n', '代码块')}>代码块</button>
+            <button type="button" onClick={() => wrapSelection('[', '](https://)', '链接文字')}>链接</button>
+            <button type="button" onClick={() => insertText('\n- 列表项\n')}>列表</button>
+            <button type="button" onClick={() => insertText('\n---\n')}>分隔线</button>
           </div>
 
           <div className={preview ? 'body-grid' : 'body-grid single'}>
@@ -466,8 +699,16 @@ export default function Admin() {
               ref={textareaRef}
               value={editing.body}
               onChange={(e) => setEditing((s) => ({ ...s, body: e.target.value }))}
+              onPaste={onPasteEditor}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDropEditor}
+              className={dragging ? 'dragging' : undefined}
               spellCheck={false}
-              placeholder="正文…"
+              placeholder="正文…（支持 Markdown，可直接粘贴/拖入图片，或拖入 .md 文件）"
             />
             {preview && (
               <div className="preview">
@@ -479,7 +720,7 @@ export default function Admin() {
                       {images.map((im) => {
                         const url = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/images/${im.name}`;
                         return (
-                          <button key={im.path} onClick={() => insertImageUrl(url)} title={im.name}>
+                          <button key={im.path} onClick={() => insertImageUrl(url, im.name)} title={im.name}>
                             <img src={url} alt={im.name} loading="lazy" />
                           </button>
                         );
@@ -491,6 +732,19 @@ export default function Admin() {
             )}
           </div>
         </section>
+      )}
+
+      {coverTarget && (
+        <CoverSearchDialog
+          initialQuery={coverTarget.initialQuery}
+          token={token}
+          onClose={closeCoverSearch}
+          onPicked={(url) => {
+            coverTarget.onPicked(url);
+            closeCoverSearch();
+          }}
+          onToast={say}
+        />
       )}
 
       {toast && <div className={`toast ${toast.kind}`}>{toast.text}</div>}
@@ -509,7 +763,15 @@ export default function Admin() {
    否则连续编辑会互相抢 sha（详见 persist 的注释）。
    ------------------------------------------------------------------------- */
 
-function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'err', m: string) => void }) {
+function ShelfPanel({
+  token,
+  onToast,
+  openCoverSearch,
+}: {
+  token: string;
+  onToast: (k: 'ok' | 'err', m: string) => void;
+  openCoverSearch: (initialQuery: string, onPicked: (url: string) => void) => void;
+}) {
   /**
    * 这里原本是**自动保存**：每个输入框的 onBlur 就提交一次。
    * 那个设计是错的，用户直接反馈了症状：
@@ -656,8 +918,8 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
     <section className="shelfpanel">
       <p className="mono shelfpanel-hint">
         清单放在仓库的 <code>{SHELF_PATH}</code>。这里改什么都只留在本地，按下面的「保存并发布」才提交（一次提交，约 1 分钟后站点更新）。
-        番剧封面可以粘贴 Bangumi / AniList 外链后点「转存网址」，或直接点「换封面」上传本地图片。
-        上传会自动压缩成适合网页的尺寸，并用带内容指纹的新文件名写入 <code>public/images/covers/</code>，不会覆盖旧图或命中旧缓存。
+        番剧封面可以点「搜封面」用豆瓣搜索（国内直连、不依赖 Bangumi），也可以粘贴外链后点「转存网址」，或直接点「换封面」上传本地图片。
+        封面会自动压缩成适合网页的尺寸，并用带内容指纹的新文件名写入 <code>public/images/covers/</code>，不会覆盖旧图或命中旧缓存。
       </p>
 
       {/* ── 番剧 ── */}
@@ -701,6 +963,20 @@ function ShelfPanel({ token, onToast }: { token: string; onToast: (k: 'ok' | 'er
                 换封面
                 <input type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onUploadCover(i, f); e.target.value = ''; }} />
               </label>
+              <button
+                className="ghost"
+                type="button"
+                onClick={() =>
+                  openCoverSearch(a.title, (url) =>
+                    setDraft((d) => ({
+                      ...d,
+                      anime: d.anime.map((x, j) => (j === i ? { ...x, cover: url } : x)),
+                    })),
+                  )
+                }
+              >
+                搜封面
+              </button>
               <button className="ghost" type="button" disabled={!a.cover || !!busy} onClick={() => void onImportCover(i, a.cover ?? '')}>
                 转存网址
               </button>
@@ -880,6 +1156,156 @@ function CoverThumb({ src }: { src?: string }) {
   return <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
+/** 豆瓣封面搜索弹窗：搜索 → 选中 → 通过代理取图 → 压缩上传到仓库 → 回填 URL。 */
+function CoverSearchDialog({
+  initialQuery,
+  token,
+  onClose,
+  onPicked,
+  onToast,
+}: {
+  initialQuery: string;
+  token: string;
+  onClose: () => void;
+  onPicked: (url: string) => void;
+  onToast: (kind: 'ok' | 'err', text: string) => void;
+}) {
+  const [query, setQuery] = useState(initialQuery);
+  const [results, setResults] = useState<CoverResult[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const runSearch = async (term = query) => {
+    const q = term.trim();
+    if (!q) return;
+    setLoading(true);
+    setError('');
+    try {
+      const rows = await searchCovers(q);
+      setResults(rows);
+      if (rows.length === 0) setError('豆瓣没有找到条目，换个关键词试试。');
+    } catch (err) {
+      setResults([]);
+      setError(err instanceof Error ? err.message : '封面搜索暂时不可用');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    inputRef.current?.focus();
+    if (initialQuery.trim()) void runSearch(initialQuery);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+    // 只在打开弹窗时执行一次；后续搜索由表单/按钮触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const pick = async (result: CoverResult) => {
+    const key = result.id || result.image;
+    if (uploading) return;
+    setUploading(key);
+    setError('');
+    try {
+      const file = await fetchCoverImageFile(result);
+      const uploaded = await uploadCover(file, token, undefined, import.meta.env.BASE_URL);
+      if (!uploaded.ok || !uploaded.data) throw new Error(uploaded.error || '上传失败');
+      onPicked(uploaded.data.url);
+      onToast('ok', `封面已转存：${result.title}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '封面转存失败';
+      setError(msg);
+      onToast('err', msg);
+    } finally {
+      setUploading(null);
+    }
+  };
+
+  return (
+    <div
+      className="cover-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-label="搜索封面"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="cover-dialog-card">
+        <header className="cover-dialog-head">
+          <div>
+            <p className="mono cover-dialog-kicker">COVER SEARCH / DOUBAN</p>
+            <h3>搜索封面</h3>
+          </div>
+          <button className="ghost cover-dialog-close" type="button" onClick={onClose} aria-label="关闭封面搜索">
+            ×
+          </button>
+        </header>
+        <form
+          className="cover-search-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runSearch();
+          }}
+        >
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="输入番剧 / 电影 / 文章主题，例如：葬送的芙莉莲"
+            spellCheck={false}
+          />
+          <button className="primary" type="submit" disabled={loading || !query.trim()}>
+            {loading ? '搜索中…' : '搜索'}
+          </button>
+        </form>
+        <p className="mono cover-dialog-hint">
+          来源：豆瓣 · 国内网络直连 · 选中后自动压缩并转存到仓库，不依赖 Bangumi。
+        </p>
+        {error && <p className="cover-dialog-err">{error}</p>}
+        <div className="cover-results">
+          {results.map((result) => {
+            const key = result.id || result.image;
+            return (
+              <button
+                key={key}
+                type="button"
+                className="cover-result"
+                disabled={!!uploading}
+                onClick={() => void pick(result)}
+                title={`使用《${result.title}》封面`}
+              >
+                <img src={coverThumbUrl(result)} alt={`${result.title} 封面`} loading="lazy" />
+                <span className="cover-result-title">{result.title}</span>
+                <span className="mono cover-result-meta">
+                  {[result.year, result.subtitle].filter(Boolean).join(' · ') || '—'}
+                </span>
+                {uploading === key && <span className="mono cover-result-busy">转存中…</span>}
+              </button>
+            );
+          })}
+          {!loading && results.length === 0 && !error && (
+            <p className="mono cover-empty">输入番剧名或关键词，点「搜索」。</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AdminStyles() {
   return (
     <style>{`
@@ -920,6 +1346,14 @@ function AdminStyles() {
 
       .busy { color: var(--accent); }
 
+      .draft-banner { display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+                      flex-wrap: wrap; padding: .6rem .8rem; border: 1px solid var(--accent);
+                      background: color-mix(in srgb, var(--accent) 7%, var(--bg-soft));
+                      color: var(--ink-2); font-size: .7rem; text-transform: none; letter-spacing: .02em; }
+      .draft-banner-actions { display: flex; gap: .4rem; }
+      .draft-banner-actions button { font: inherit; font-size: .76rem; color: var(--ink-2);
+                                     background: transparent; padding: .35rem .7rem; cursor: pointer; }
+
       .list { border: 1px solid var(--line); }
       .row { display: flex; align-items: center; justify-content: space-between; gap: 1rem;
              padding: .7rem .9rem; border-bottom: 1px solid var(--line); }
@@ -942,15 +1376,25 @@ function AdminStyles() {
         color: var(--ink); padding: .55rem .7rem;
       }
       .fields input:focus { outline: none; border-color: var(--accent); }
-      .cover-row { display: flex; gap: .5rem; }
-      .cover-row input { flex: 1; }
+      .cover-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+      .cover-row input { flex: 1 1 13rem; min-width: 10rem; }
       .cover-row select { font: inherit; font-size: .82rem; background: var(--bg); color: var(--ink-2);
-                          border: 1px solid var(--line-2); padding: .55rem .6rem; max-width: 14rem; }
+                          border: 1px solid var(--line-2); padding: .55rem .6rem; flex: 1 1 9rem; max-width: 14rem; }
+      .cover-row .filebtn, .cover-row button { font: inherit; font-size: .78rem; color: var(--ink-2);
+                                               padding: .45rem .7rem; background: transparent; cursor: pointer; }
       .check { grid-auto-flow: column; justify-content: start; align-items: center; gap: .5rem; }
       .check span { text-transform: none; letter-spacing: .02em; font-family: var(--sans); font-size: .86rem; color: var(--ink-2); }
 
-      .body-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-      .body-tools { display: flex; gap: .4rem; }
+      .body-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem 1rem; flex-wrap: wrap; }
+      .body-tools { display: flex; flex-wrap: wrap; gap: .4rem; }
+      .draft-status { color: var(--ink-3); font-size: .62rem; text-transform: none; letter-spacing: .02em; }
+      .md-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem;
+                    padding: .45rem .55rem; border: 1px solid var(--line-2); border-bottom: 0;
+                    background: var(--bg-soft); }
+      .md-toolbar button { font: inherit; font-size: .68rem; color: var(--ink-2); background: transparent;
+                           border: 1px solid transparent; padding: .32rem .55rem; cursor: pointer;
+                           transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out); }
+      .md-toolbar button:hover { color: var(--ink); border-color: var(--line-2); }
       .body-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
       .body-grid.single { grid-template-columns: 1fr; }
       @media (max-width: 60rem) { .body-grid { grid-template-columns: 1fr; } }
@@ -960,6 +1404,12 @@ function AdminStyles() {
         padding: 1rem; min-height: 32rem; resize: vertical;
       }
       .body-grid textarea:focus { outline: none; border-color: var(--accent); }
+      .body-grid textarea.dragging { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg-soft)); }
+      @media (max-width: 44rem) {
+        .cover-results { grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
+        .cover-search-row { flex-wrap: wrap; }
+        .cover-search-row button { width: 100%; }
+      }
       .preview { border: 1px solid var(--line); padding: 1rem 1.2rem; max-height: 32rem; overflow: auto; }
       .preview .prose { font-size: .95rem; }
       .preview h1 { font-size: 1.5rem; } .preview h2 { font-size: 1.25rem; margin-top: 1.4em; }
@@ -978,6 +1428,45 @@ function AdminStyles() {
       .imgpick-grid img { width: 100%; height: 3.5rem; object-fit: cover; display: block;
                           transition: transform var(--dur-2) var(--ease-out); }
       .imgpick-grid button:hover img { transform: scale(1.08); }
+
+      /* ── 封面搜索弹窗 ───────────────────────────────────────────────────── */
+      .cover-dialog { position: fixed; inset: 0; z-index: 220; display: grid; place-items: center;
+                      padding: 1rem; background: rgba(0, 0, 0, .74); backdrop-filter: blur(6px); }
+      .cover-dialog-card { width: min(58rem, 100%); max-height: min(86vh, 54rem); overflow: auto;
+                           padding: 1rem 1.15rem 1.2rem; background: var(--bg);
+                           border: 1px solid var(--line-2); box-shadow: 8px 8px 0 rgba(0, 0, 0, .45); }
+      .cover-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+      .cover-dialog-kicker { margin: 0 0 .25rem; color: var(--accent); font-size: .58rem; letter-spacing: .1em; }
+      .cover-dialog-head h3 { margin: 0; font-family: var(--serif); font-size: var(--step-2); line-height: 1.1; }
+      .cover-dialog-close { width: 2rem; height: 2rem; padding: 0 !important; font-size: 1.1rem !important; }
+      .cover-search-row { display: flex; gap: .5rem; margin-top: .9rem; }
+      .cover-search-row input { flex: 1; min-width: 0; font: inherit; background: var(--bg-soft);
+                                border: 1px solid var(--line-2); color: var(--ink); padding: .6rem .8rem; }
+      .cover-search-row input:focus { outline: none; border-color: var(--accent); }
+      .cover-search-row button { font: inherit; font-size: .82rem; padding: .55rem 1rem; cursor: pointer; }
+      .cover-search-row button:disabled { opacity: .5; cursor: default; }
+      .cover-dialog-hint { margin: .55rem 0 0; color: var(--ink-3); font-size: .62rem;
+                           text-transform: none; letter-spacing: .02em; }
+      .cover-dialog-err { margin: .6rem 0 0; color: #ff8f7a; font-size: .78rem; }
+      .cover-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.2rem, 1fr));
+                       gap: .8rem; margin-top: .9rem; }
+      .cover-result { position: relative; display: flex; flex-direction: column; gap: .35rem;
+                      padding: .35rem; text-align: left; background: transparent; color: var(--ink);
+                      border: 1px solid var(--line); cursor: pointer; overflow: hidden;
+                      transition: border-color var(--dur-1) var(--ease-out); }
+      .cover-result:hover:not(:disabled) { border-color: var(--accent); }
+      .cover-result:disabled { opacity: .62; cursor: wait; }
+      .cover-result img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block;
+                          background: var(--line); }
+      .cover-result-title { font-size: .78rem; line-height: 1.4; overflow: hidden;
+                            display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .cover-result-meta { color: var(--ink-3); font-size: .58rem; text-transform: none;
+                           letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .cover-result-busy { position: absolute; left: 0; right: 0; bottom: 0; padding: .3rem;
+                           background: color-mix(in srgb, var(--bg) 86%, transparent);
+                           color: var(--accent); font-size: .6rem; text-align: center; text-transform: none; }
+      .cover-empty { grid-column: 1 / -1; margin: 1rem 0; color: var(--ink-3); font-size: .72rem;
+                     text-transform: none; letter-spacing: .02em; }
 
       /* ── 收藏清单面板 ─────────────────────────────────────────────────────
          一行一条，左侧封面缩略图、中间输入框、右侧操作。
@@ -1058,7 +1547,7 @@ function AdminStyles() {
       .vnum { text-align: right; color: var(--ink-2); }
 
       .toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%);
-               padding: .65rem 1rem; font-size: .86rem; z-index: 80; border: 1px solid var(--line-2);
+               padding: .65rem 1rem; font-size: .86rem; z-index: 260; border: 1px solid var(--line-2);
                background: var(--bg-soft); animation: toast-in 420ms var(--ease-out) both; }
       .toast.ok { border-color: var(--accent); }
       .toast.err { border-color: #ff8f7a; color: #ff8f7a; }

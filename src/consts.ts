@@ -35,6 +35,13 @@ export const GITHUB = {
   imagesDir: 'public/images',
 } as const;
 
+/** 封面搜索：豆瓣搜索/图片代理（Netlify 函数，国内直连、无需 Bangumi）。
+ *  部署在音乐 API 同一个 Netlify 站点上；迁移 API 时同步改这两处。 */
+export const COVERS = {
+  search: 'https://blog-tvlj.netlify.app/api/covers',
+  image: 'https://blog-tvlj.netlify.app/api/cover-image',
+} as const;
+
 /** 阅读量计数：Abacus（免费、开源、无需后端）。
  *  首次写入任意 namespace/counter 会自动登记；改成你自己的 namespace 即可。 */
 export const COUNTER = {

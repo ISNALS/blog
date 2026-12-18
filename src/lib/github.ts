@@ -511,7 +511,16 @@ export async function importCoverFromUrl(
   }
 }
 
-/** 仓库里已有的图片（供"插入图片"选择） */
+/** 仓库里已有的图片（供"插入图片"选择）：含普通插图与 covers/ 下压缩后的封面/正文图。 */
 export async function listImages(token: string): Promise<ApiResult<TreeEntry[]>> {
-  return listDir(GITHUB.imagesDir, token);
+  const [root, covers] = await Promise.all([
+    listDir(GITHUB.imagesDir, token),
+    listDir(`${GITHUB.imagesDir}/covers`, token),
+  ]);
+  if (!root.ok && !covers.ok) return root;
+  const data: TreeEntry[] = [
+    ...(covers.ok && covers.data ? covers.data.map((e) => ({ ...e, name: `covers/${e.name}` })) : []),
+    ...(root.ok && root.data ? root.data : []),
+  ];
+  return { ok: true, status: 200, data };
 }
