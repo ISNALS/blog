@@ -7,8 +7,9 @@
  * 接口"我是哪儿的"，再把结果上报给计数服务。这里的取舍要讲清楚：
  *
  *  · 地理定位接口会看到访客的 IP（这是它的工作原理，绕不开）。选的是
- *    `ipwho.is` / `geojs.io` 这类**无需注册、不要求把数据关联到个人**的公共服务，
- *    而且本站**只取国家码**，不取城市、不取经纬度、不落任何日志。
+ *    `ipwho.is` / `geojs.io` 这类**无需注册、不要求把数据关联到个人**的公共服务。
+ *    网络探针本身**只取国家码**；首页的天气探针复用这次定位结果，把城市显示在页面上、
+ *    把坐标发给 Open-Meteo 取当前天气（见 ip-location.ts / weather.ts），两者都不落服务端日志。
  *  · **页面上只展示聚合结果**（总数 + 各国多少人次），不显示"此刻谁在哪"。
  *    少这一个功能，换来的是访问自己的人不会被公开定位。
  *  · 广告拦截器大概率会拦掉这个请求 —— 所以失败时必须优雅降级，不能留个空框。
@@ -24,6 +25,7 @@
  */
 
 import { COUNTER, PROBE } from '@/consts';
+import { detectIpLocation } from './ip-location';
 
 const cacheKey = (k: string) => `probe:${COUNTER.namespace}:${k}`;
 
@@ -76,28 +78,10 @@ async function hitCount(key: string): Promise<number | null> {
   }
 }
 
-/**
- * 问出访客自己的国家码。
- * 依次尝试多个公共服务：任何一个挂了或被墙都不至于让探针失效。
- * 只取 `country_code` 两个字母，其余字段全部丢掉。
- */
+/** 问出访客自己的国家码；与天气探针共享同一次 IP 定位请求。 */
 async function detectCountry(): Promise<string | null> {
-  const sources: Array<[string, (j: Record<string, unknown>) => unknown]> = [
-    ['https://ipwho.is/', (j) => j.country_code],
-    ['https://get.geojs.io/v1/ip/geo.json', (j) => j.country_code],
-  ];
-  for (const [url, pick] of sources) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
-      if (!res.ok) continue;
-      const json = (await res.json()) as Record<string, unknown>;
-      const cc = pick(json);
-      if (typeof cc === 'string' && /^[A-Za-z]{2}$/.test(cc)) return cc.toUpperCase();
-    } catch {
-      /* 换下一个源 */
-    }
-  }
-  return null;
+  const loc = await detectIpLocation();
+  return loc?.countryCode || null;
 }
 
 /** 国家码 → 中文国名（用浏览器内置的 Intl，不用自己维护一张表） */

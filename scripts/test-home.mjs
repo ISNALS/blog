@@ -162,6 +162,12 @@ try {
     ok('未绑定歌单时不渲染空播放器', true);
   }
 
+  console.log('\n[2b] 天气探针');
+  ok('天气探针已渲染', await ev(ws, `!!document.querySelector('[data-weather-probe]')`));
+  ok('天气卡片含 Canvas 与文字层', await ev(ws, `!!document.querySelector('[data-weather-canvas]') && !!document.querySelector('[data-weather-desc]')`));
+  ok('天气描述已有文案（未留下空白）', ((await ev(ws, `document.querySelector('[data-weather-desc]')?.textContent?.trim() || ''`)) ?? '').length > 0);
+  ok('天气输出区域带天气码/效果状态', await ev(ws, `!!document.querySelector('[data-weather-stage]')?.dataset.weatherKind`));
+
   console.log('\n[3] 像素指针与导航栏颜色规则');
   const cssText = await ev(ws, `
     (() => [...document.styleSheets].flatMap((sheet) => {

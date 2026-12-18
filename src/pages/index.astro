@@ -84,6 +84,43 @@ const hasShelf = shelf.anime.length > 0 || Boolean(playlistId);
     </div>
   </section>
 
+  {/*
+    天气探针：根据访客的 IP 位置取当前天气，用 Canvas 显示雨/雪/风/雾/晴空。
+    定位复用网络探针的 ipwho.is/geojs 请求，天气来自免 Key 的 Open-Meteo。
+    文字信息始终在 DOM 里；脚本失败时只显示说明，不会留下空白框。
+  */}
+  <section class="weather" data-weather-probe aria-labelledby="weather-title" data-reveal>
+    <header class="weather-head">
+      <p class="probe-head">
+        <span class="probe-dot" aria-hidden="true"></span>
+        <span id="weather-title">天气探针</span>
+      </p>
+      <p class="weather-loc mono" data-weather-loc>IP 定位中…</p>
+    </header>
+    <div class="weather-stage" data-weather-stage data-weather-kind="idle">
+      <canvas class="weather-canvas" data-weather-canvas aria-hidden="true"></canvas>
+      <span class="weather-glyph mono" data-weather-glyph aria-hidden="true">WX</span>
+      <div class="weather-content">
+        <div class="weather-now">
+          <p class="weather-temp">
+            <span data-weather-temp>—</span><span class="weather-degree">°C</span>
+          </p>
+          <div class="weather-text">
+            <p class="weather-desc" data-weather-desc>正在根据 IP 获取天气…</p>
+            <p class="weather-sub mono" data-weather-sub>Open-Meteo · 当前实况</p>
+          </div>
+        </div>
+        <dl class="weather-stats mono">
+          <div><dt>风</dt><dd data-weather-wind>—</dd></div>
+          <div><dt>湿度</dt><dd data-weather-humidity>—</dd></div>
+          <div><dt>体感</dt><dd data-weather-feels>—</dd></div>
+          <div><dt>更新</dt><dd data-weather-updated>—</dd></div>
+        </dl>
+      </div>
+    </div>
+    <p class="weather-state mono" data-weather-state></p>
+  </section>
+
   <section class="feed" aria-labelledby="feed-title">
     <header class="feed-head" data-rule>
       <h2 id="feed-title" class="feed-title" data-reveal data-delay-fixed style="--delay:0ms">
@@ -180,11 +217,11 @@ const hasShelf = shelf.anime.length > 0 || Boolean(playlistId);
           <div class="shelf-music-card" data-reveal>
             <span class="shelf-music-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
             <div>
-              <p class="shelf-music-lead">这一页只播放一张网易云公开歌单，也就是我喜欢的歌。</p>
-              <p class="shelf-music-hint">点右下角的「{shelf.musicTitle || '我喜欢的音乐'}」，展开网易云官方播放器。</p>
+              <p class="shelf-music-lead">这一页只播放一张网易云歌单，也就是我喜欢的歌。</p>
+              <p class="shelf-music-hint">点右下角的「{shelf.musicTitle || '我喜欢的音乐'}」，展开 APlayer 播放器。</p>
             </div>
           </div>
-          <p class="shelf-foot mono">官方外链 · 不自动播放 · 不用站主账号登录访客浏览器</p>
+          <p class="shelf-foot mono">APlayer · 不自动播放 · 只有这一张歌单</p>
         </div>
       )}
     </section>
@@ -193,6 +230,7 @@ const hasShelf = shelf.anime.length > 0 || Boolean(playlistId);
 
 <script>
   import { initProbe } from '../scripts/probe';
+  import { initWeather } from '../scripts/weather';
 
   /**
    * 封面加载失败兜底：加载成功后 img 盖住底下的首字；error 时折叠 img，
@@ -217,6 +255,7 @@ const hasShelf = shelf.anime.length > 0 || Boolean(playlistId);
   // 两个函数都用 dataset 做了幂等保护，重复调用安全。
   const boot = () => {
     initProbe(document);
+    initWeather(document);
     bindCoverFallbacks();
   };
   boot();
@@ -394,6 +433,180 @@ const hasShelf = shelf.anime.length > 0 || Boolean(playlistId);
     font-size: 0.68rem;
   }
   .probe-state:empty {
+    display: none;
+  }
+
+  /* ── 天气探针 ─────────────────────────────────────────────────────────────
+     卡片内的 Canvas 画雨/雪/风线；文字信息在 DOM 上层，脚本失败时仍然可读。
+     背景随天气效果切换轻微色调，不抢正文的视觉重心。
+     ---------------------------------------------------------------------- */
+  .weather {
+    margin-bottom: clamp(3rem, 8vw, 6rem);
+  }
+  .weather-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.8rem;
+  }
+  .weather-head .probe-head {
+    margin: 0;
+  }
+  .weather-loc {
+    margin: 0;
+    color: var(--ink-3);
+    font-size: 0.66rem;
+    letter-spacing: 0.04em;
+    text-transform: none;
+  }
+
+  .weather-stage {
+    position: relative;
+    min-height: 11rem;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    background:
+      radial-gradient(130% 150% at 82% 12%, rgba(217, 111, 74, 0.12), transparent 52%),
+      linear-gradient(180deg, #14171c 0%, #0e1115 100%);
+    transition: background var(--dur-3) var(--ease-out);
+  }
+  .weather-stage[data-weather-kind='rain'],
+  .weather-stage[data-weather-kind='storm'] {
+    background:
+      radial-gradient(130% 150% at 80% 10%, rgba(95, 135, 180, 0.2), transparent 55%),
+      linear-gradient(180deg, #11161d 0%, #0c1015 100%);
+  }
+  .weather-stage[data-weather-kind='snow'] {
+    background:
+      radial-gradient(130% 150% at 80% 10%, rgba(180, 205, 235, 0.16), transparent 55%),
+      linear-gradient(180deg, #141820 0%, #0e1117 100%);
+  }
+  .weather-stage[data-weather-kind='clear'] {
+    background:
+      radial-gradient(130% 150% at 85% 10%, rgba(255, 180, 110, 0.15), transparent 55%),
+      linear-gradient(180deg, #141518 0%, #0e1013 100%);
+  }
+  .weather-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+  }
+  .weather-glyph {
+    position: absolute;
+    right: 1.2rem;
+    bottom: 0.35rem;
+    z-index: 0;
+    margin: 0;
+    font-family: var(--mono);
+    font-size: clamp(3.8rem, 9vw, 6.8rem);
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.06em;
+    color: rgba(242, 240, 236, 0.09);
+    pointer-events: none;
+    user-select: none;
+  }
+  .weather-content {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1.2rem;
+    min-height: 11rem;
+    padding: 1rem 1.2rem;
+  }
+  .weather-now {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.65rem 1.1rem;
+    flex-wrap: wrap;
+  }
+  .weather-temp {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.1rem;
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: clamp(3rem, 7vw, 5rem);
+    line-height: 0.85;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+  }
+  .weather-degree {
+    margin-top: 0.35rem;
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.04em;
+    color: var(--ink-2);
+  }
+  .weather-text {
+    min-width: 0;
+    padding-bottom: 0.15rem;
+  }
+  .weather-desc {
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: var(--step-1);
+    line-height: 1.25;
+  }
+  .weather-sub {
+    margin: 0.35rem 0 0;
+    color: var(--ink-3);
+    font-size: 0.66rem;
+    letter-spacing: 0.04em;
+    text-transform: none;
+  }
+  .weather-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem 1.4rem;
+    margin: 0;
+    padding-top: 0.8rem;
+    border-top: 1px solid rgba(242, 240, 236, 0.1);
+  }
+  .weather-stats > div {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .weather-stats dt {
+    flex: none;
+    color: var(--ink-3);
+    font-size: 0.6rem;
+    letter-spacing: 0.1em;
+  }
+  .weather-stats dd {
+    margin: 0;
+    overflow: hidden;
+    color: var(--ink-2);
+    font-size: 0.68rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+  @media (min-width: 48rem) {
+    .weather-stats {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  .weather-state {
+    margin: 0.6rem 0 0;
+    color: var(--ink-3);
+    font-size: 0.68rem;
+    letter-spacing: 0.02em;
+    text-transform: none;
+  }
+  .weather-state:empty {
     display: none;
   }
 
