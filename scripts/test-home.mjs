@@ -115,12 +115,14 @@ try {
   );
   ok('星级按分数渲染', (await ev(ws, `document.querySelectorAll('.shelf-stars').length`)) > 0);
 
-  console.log('\n[2] 悬浮播放器（网易云官方歌单）');
+  console.log('\n[2] 悬浮播放器（官方 iframe / APlayer + Meting 双模式）');
   const hasPlayer = await ev(ws, `!!document.querySelector('[data-player]')`);
   ok('没有遗留的本地 audio 元素', (await ev(ws, `document.querySelectorAll('audio').length`)) === 0);
   if (hasPlayer) {
     const playlistId = await ev(ws, `document.querySelector('[data-player]').dataset.neteaseId`);
+    const mode = await ev(ws, `document.querySelector('[data-player]').dataset.musicMode`);
     ok('播放器带网易云歌单 ID', /^\d+$/.test(playlistId ?? ''), String(playlistId));
+    ok('播放器模式为 official 或 meting', ['official', 'meting'].includes(mode), String(mode));
     ok('默认收起', await ev(ws, `document.querySelector('[data-player-panel]').hidden === true`));
     ok('未展开前没有加载 iframe', await ev(ws, `!document.querySelector('[data-player-frame]').getAttribute('src')`));
 
@@ -128,16 +130,24 @@ try {
     await sleep(600);
     ok('展开后面板可见', await ev(ws, `document.querySelector('[data-player-panel]').hidden === false`));
     ok('aria-expanded 同步为 true', (await ev(ws, `document.querySelector('[data-player-toggle]').getAttribute('aria-expanded')`)) === 'true');
-    const src = await ev(ws, `document.querySelector('[data-player-frame]').src`);
-    ok(
-      'iframe 是网易云官方 type=0 歌单播放器',
-      /^https:\/\/music\.163\.com\/outchain\/player\?/.test(src) &&
-        /[?&]type=0(?:&|$)/.test(src) &&
-        /[?&]id=\d+(?:&|$)/.test(src) &&
-        /[?&]auto=0(?:&|$)/.test(src),
-      src,
-    );
-    ok('iframe 只指向一个歌单 ID', (src.match(/[?&]id=\d+/g) ?? []).length === 1, src);
+
+    if (mode === 'official') {
+      const src = await ev(ws, `document.querySelector('[data-player-frame]').src`);
+      ok(
+        'iframe 是网易云官方 type=0 歌单播放器',
+        /^https:\/\/music\.163\.com\/outchain\/player\?/.test(src) &&
+          /[?&]type=0(?:&|$)/.test(src) &&
+          /[?&]id=\d+(?:&|$)/.test(src) &&
+          /[?&]auto=0(?:&|$)/.test(src),
+        src,
+      );
+      ok('iframe 只指向一个歌单 ID', (src.match(/[?&]id=\d+/g) ?? []).length === 1, src);
+    } else {
+      // 本地测试服务器的 origin 不在线上 API 的 CORS 白名单里，这里只验证模式和地址；
+      // APlayer 真实加载/播放由单独的线上构建浏览器验证覆盖。
+      const apiBase = await ev(ws, `document.querySelector('[data-player]').dataset.metingApi`);
+      ok('Meting 模式配置了 API 地址', /^https?:\/\//.test(apiBase ?? ''), String(apiBase));
+    }
 
     await ev(ws, `document.querySelector('[data-player-toggle]').click()`);
     ok('再点按钮收起', await ev(ws, `document.querySelector('[data-player-panel]').hidden === true`));
