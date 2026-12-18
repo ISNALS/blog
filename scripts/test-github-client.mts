@@ -48,8 +48,13 @@ const store = new Map<string, Blob>();
 const gitBlobs = new Map<string, string>(); // blob sha → binary string（跨请求保留）
 const commits: string[] = [];
 const log: string[] = [];
+const treeBases: string[] = [];
 let shaSeq = 0;
 const nextSha = () => `sha-${++shaSeq}-${Math.random().toString(16).slice(2, 8)}`;
+// 并发提交回归：默认 head 不变；测试里把 rejectPatchOnce 打开模拟第一次 PATCH 422。
+let mockHead = 'head-sha';
+let rejectPatchOnce = false;
+let patchCount = 0;
 
 const TOKEN = 'github_pat_TESTTOKEN';
 
@@ -107,16 +112,22 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     return;
   }
   if (p === `${REPO_PATH}/git/ref/heads/${GITHUB.branch}` && req.method === 'GET') {
-    return json(res, 200, { object: { sha: 'head-sha' } });
+    return json(res, 200, { object: { sha: mockHead } });
   }
-  if (p === `${REPO_PATH}/git/commits/head-sha` && req.method === 'GET') {
-    return json(res, 200, { tree: { sha: 'base-tree' } });
+  if (p === `${REPO_PATH}/git/commits/${mockHead}` && req.method === 'GET') {
+    return json(res, 200, {
+      tree: { sha: mockHead === 'head-sha' ? 'base-tree' : 'base-tree-after-concurrent' },
+    });
   }
   if (p === `${REPO_PATH}/git/trees` && req.method === 'POST') {
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
-      const body = JSON.parse(raw) as { tree: Array<{ path: string; mode: string; type: string; sha: string }> };
+      const body = JSON.parse(raw) as {
+        base_tree?: string;
+        tree: Array<{ path: string; mode: string; type: string; sha: string }>;
+      };
+      if (body.base_tree) treeBases.push(body.base_tree);
       for (const item of body.tree) {
         const content = gitBlobs.get(item.sha);
         if (content != null) store.set(item.path, { content, sha: item.sha });
@@ -139,7 +150,17 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   if (p === `${REPO_PATH}/git/refs/heads/${GITHUB.branch}` && req.method === 'PATCH') {
     let raw = '';
     req.on('data', (c) => (raw += c));
-    req.on('end', () => json(res, 200, { object: { sha: 'head-sha' } }));
+    req.on('end', () => {
+      const body = JSON.parse(raw) as { sha: string; force: boolean };
+      patchCount += 1;
+      if (rejectPatchOnce) {
+        rejectPatchOnce = false;
+        // 模拟：读 head 之后，分支被另一个提交推进了；旧的快进更新失败。
+        mockHead = 'head-sha-concurrent';
+        return json(res, 422, { message: 'Update is not a fast forward' });
+      }
+      return json(res, 200, { object: { sha: body.sha } });
+    });
     return;
   }
 
@@ -405,6 +426,32 @@ const coverReqBefore = log.length;
 const notImage = await gh.uploadCover(new File(['hello'], 'cover.txt', { type: 'text/plain' }), TOKEN, undefined, '/blog');
 ok('非图片文件被本地拦下（415）', !notImage.ok && notImage.status === 415, `${notImage.status} ${notImage.error}`);
 ok('非图片文件没有发出上传请求', log.length === coverReqBefore, `新增 ${log.length - coverReqBefore} 条`);
+
+console.log('\n[6d] 并发提交导致非快进 422：自动重读 head 并重试');
+mockHead = 'head-sha';
+rejectPatchOnce = true;
+const patchBefore = patchCount;
+const retryCommitsBefore = commits.length;
+const retry = await gh.uploadViaGitData(
+  new Uint8Array([...coverBytes, 0x99]),
+  `${GITHUB.imagesDir}/covers/retry-test.png`,
+  'cover: retry test',
+  TOKEN,
+);
+ok('首次 422 后自动重试成功', retry.ok, retry.error);
+ok('只多产生一次 ref PATCH 重试', patchCount - patchBefore === 2, `PATCH=${patchCount - patchBefore}`);
+ok(
+  '重试生成了新提交（第一次失败提交悬空，成功提交落在最新 head）',
+  commits.length - retryCommitsBefore === 2,
+  `commits=${commits.length - retryCommitsBefore}`,
+);
+const lastTwoTrees = treeBases.slice(-2);
+ok(
+  '第二次尝试基于并发更新后的最新 tree',
+  lastTwoTrees[0] === 'base-tree' && lastTwoTrees[1] === 'base-tree-after-concurrent',
+  JSON.stringify(lastTwoTrees),
+);
+ok('最终返回了成功提交 sha', retry.data?.commit === `commit-${commits.length}`, `${retry.data?.commit}`);
 
 console.log('\n[7] 删除');
 // 注意：必须用**当前**的 sha。前面 [4b] 又改过这个文件，早先拿到的 sha 已经失效——

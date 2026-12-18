@@ -230,49 +230,76 @@ export async function uploadViaGitData(
     return { ok: false, status: blob.status, error: `上传内容失败 · ${blob.error ?? ''}` };
   }
 
-  // 取当前分支指向的提交，作为父提交与基准 tree
-  const head = await req<{ object: { sha: string } }>(`${repoPath()}/git/ref/heads/${GITHUB.branch}`, token);
-  if (!head.ok || !head.data?.object?.sha) {
-    return { ok: false, status: head.status, error: `读取分支失败 · ${head.error ?? ''}` };
-  }
-  const parent = head.data.object.sha;
+  /**
+   * 2)～4) 基于当前分支 head 建 tree/commit 并移动 ref。
+   *
+   * 这一段没有原子性：读 head 后、PATCH ref 前，如果有人（或另一个上传请求）
+   * 往同一个分支提交，PATCH 就会收到 422 `Update is not a fast forward`。
+   * 这正是后台连续上传封面/图片时踩到的错误。
+   * blob 已经上传且内容不变，重试时只需重新读取最新 head/tree，再基于最新 tree
+   * 创建提交；不能复用旧 parent，否则会把期间别的提交覆盖掉。
+   */
+  let lastError: { status: number; error: string } | null = null;
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    const head = await req<{ object: { sha: string } }>(`${repoPath()}/git/ref/heads/${GITHUB.branch}`, token);
+    if (!head.ok || !head.data?.object?.sha) {
+      return { ok: false, status: head.status, error: `读取分支失败 · ${head.error ?? ''}` };
+    }
+    const parent = head.data.object.sha;
 
-  const parentCommit = await req<{ tree: { sha: string } }>(`${repoPath()}/git/commits/${parent}`, token);
-  if (!parentCommit.ok || !parentCommit.data?.tree?.sha) {
-    return { ok: false, status: parentCommit.status, error: `读取父提交失败 · ${parentCommit.error ?? ''}` };
+    const parentCommit = await req<{ tree: { sha: string } }>(`${repoPath()}/git/commits/${parent}`, token);
+    if (!parentCommit.ok || !parentCommit.data?.tree?.sha) {
+      return { ok: false, status: parentCommit.status, error: `读取父提交失败 · ${parentCommit.error ?? ''}` };
+    }
+
+    // tree
+    const tree = await req<{ sha: string }>(`${repoPath()}/git/trees`, token, {
+      method: 'POST',
+      body: JSON.stringify({
+        base_tree: parentCommit.data.tree.sha,
+        tree: [{ path: repoPathInRepo, mode: '100644', type: 'blob', sha: blob.data.sha }],
+      }),
+    });
+    if (!tree.ok || !tree.data?.sha) {
+      return { ok: false, status: tree.status, error: `创建 tree 失败 · ${tree.error ?? ''}` };
+    }
+
+    // commit
+    const commit = await req<{ sha: string }>(`${repoPath()}/git/commits`, token, {
+      method: 'POST',
+      body: JSON.stringify({ message, tree: tree.data.sha, parents: [parent] }),
+    });
+    if (!commit.ok || !commit.data?.sha) {
+      return { ok: false, status: commit.status, error: `创建提交失败 · ${commit.error ?? ''}` };
+    }
+
+    // 移动分支
+    const ref = await req<unknown>(`${repoPath()}/git/refs/heads/${GITHUB.branch}`, token, {
+      method: 'PATCH',
+      body: JSON.stringify({ sha: commit.data.sha, force: false }),
+    });
+    if (ref.ok) {
+      return { ok: true, status: 200, data: { path: repoPathInRepo, commit: commit.data.sha } };
+    }
+
+    lastError = { status: ref.status, error: ref.error ?? '' };
+    // 422/409 代表分支在我们读取之后又动了（非快进）；重新读取 head 再试。
+    if ((ref.status === 422 || ref.status === 409) && attempt < 4) {
+      await new Promise((resolve) => setTimeout(resolve, attempt * 120));
+      continue;
+    }
+    return {
+      ok: false,
+      status: ref.status,
+      error: `更新分支失败 · ${lastError.error}${attempt > 1 ? `（已重试 ${attempt} 次）` : ''}`,
+    };
   }
 
-  // 2) tree
-  const tree = await req<{ sha: string }>(`${repoPath()}/git/trees`, token, {
-    method: 'POST',
-    body: JSON.stringify({
-      base_tree: parentCommit.data.tree.sha,
-      tree: [{ path: repoPathInRepo, mode: '100644', type: 'blob', sha: blob.data.sha }],
-    }),
-  });
-  if (!tree.ok || !tree.data?.sha) {
-    return { ok: false, status: tree.status, error: `创建 tree 失败 · ${tree.error ?? ''}` };
-  }
-
-  // 3) commit
-  const commit = await req<{ sha: string }>(`${repoPath()}/git/commits`, token, {
-    method: 'POST',
-    body: JSON.stringify({ message, tree: tree.data.sha, parents: [parent] }),
-  });
-  if (!commit.ok || !commit.data?.sha) {
-    return { ok: false, status: commit.status, error: `创建提交失败 · ${commit.error ?? ''}` };
-  }
-
-  // 4) 移动分支
-  const ref = await req<unknown>(`${repoPath()}/git/refs/heads/${GITHUB.branch}`, token, {
-    method: 'PATCH',
-    body: JSON.stringify({ sha: commit.data.sha, force: false }),
-  });
-  if (!ref.ok) {
-    return { ok: false, status: ref.status, error: `更新分支失败 · ${ref.error ?? ''}` };
-  }
-
-  return { ok: true, status: 200, data: { path: repoPathInRepo, commit: commit.data.sha } };
+  return {
+    ok: false,
+    status: lastError?.status ?? 500,
+    error: `更新分支失败 · ${lastError?.error ?? '未知错误'}`,
+  };
 }
 
 /** 上传图片：二进制走 base64，路径固定在 public/images 下 */

@@ -205,6 +205,8 @@ https://<用户名>.github.io/<仓库名>/admin
 4. 选中后由 `uploadCover` 压缩并写入 `public/images/covers/`，最终不依赖外部图床；国内访客也无需直连 Bangumi 或豆瓣
 
 弹窗底部会显示本次来源：`来源：Bangumi`，或 `来源：豆瓣（Bangumi 搜索失败/无结果，已自动切换）`。
+选中的图片会走 Git Data API 压缩转存；如果上传期间 `main` 又被别的提交推进（GitHub 返回 422 `Update is not a fast forward`），
+上传会自动重新读取最新 head/tree 并最多重试 4 次，不会覆盖期间产生的其它提交。
 相关代码：`music-api/netlify/functions/bangumi-covers.js`、`covers.js`、`cover-image.js`、`src/lib/covers.ts`。
 
 ### 在文章里插图

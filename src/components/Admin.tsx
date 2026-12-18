@@ -1290,7 +1290,7 @@ function CoverSearchDialog({
       <div className="cover-dialog-card">
         <header className="cover-dialog-head">
           <div>
-            <p className="mono cover-dialog-kicker">COVER SEARCH / DOUBAN</p>
+            <p className="mono cover-dialog-kicker">COVER SEARCH / BANGUMI · DOUBAN</p>
             <h3>搜索封面</h3>
           </div>
           <button className="ghost cover-dialog-close" type="button" onClick={onClose} aria-label="关闭封面搜索">
