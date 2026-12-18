@@ -540,10 +540,20 @@ p {
 }
 .prose del {
   color: inherit;
-  text-decoration: line-through;
-  text-decoration-color: currentColor;
-  text-decoration-thickness: 0.08em;
-  opacity: 1;
+  /* 三条平行删除线；currentColor 跟随白天/夜间主题。 */
+  text-decoration: none;
+  background-image:
+    linear-gradient(currentColor, currentColor),
+    linear-gradient(currentColor, currentColor),
+    linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-size: 100% 0.055em, 100% 0.055em, 100% 0.055em;
+  background-position:
+    0 calc(50% - 0.16em),
+    0 50%,
+    0 calc(50% + 0.16em);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 @media (prefers-reduced-motion: reduce) {
   .prose .spoiler-curtain,

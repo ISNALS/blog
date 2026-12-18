@@ -212,7 +212,9 @@ try {
         curtainBg: curtain.backgroundColor,
         noteBg: note.backgroundColor,
         noteColor: note.color,
-        delLine: del.textDecorationColor,
+        delColor: del.color,
+        delDecoration: del.textDecorationLine,
+        delBg: del.backgroundImage,
       };
     })()`,
   );
@@ -221,7 +223,12 @@ try {
   ok('字体颜色跟随主题（白天黑 / 夜间白）', themeColors.bodyColor === ink, `${themeAfter}: ${themeColors.bodyColor}`);
   ok('页面底色跟随主题', themeColors.bodyBg === bg, `${themeAfter}: ${themeColors.bodyBg}`);
   ok('遮挡颜色跟随主题（白天黑 / 夜间白）', themeColors.curtainBg === ink, `${themeAfter}: ${themeColors.curtainBg}`);
-  ok('删除线颜色跟随主题（白天黑 / 夜间白）', themeColors.delLine === ink, `${themeAfter}: ${themeColors.delLine}`);
+  ok('删除线文字颜色跟随主题（白天黑 / 夜间白）', themeColors.delColor === ink, `${themeAfter}: ${themeColors.delColor}`);
+  ok(
+    '删除线改为三条线',
+    themeColors.delDecoration === 'none' && (themeColors.delBg.match(/linear-gradient/g) ?? []).length === 3,
+    `${themeColors.delDecoration}: ${themeColors.delBg}`,
+  );
   ok('批注气泡反色可读', themeColors.noteBg === ink && themeColors.noteColor === bg, JSON.stringify(themeColors));
   await ev(ws, `document.getElementById('__theme_test')?.remove(); true`);
   await ev(ws, `document.querySelector('[data-theme-toggle]').click()`);
